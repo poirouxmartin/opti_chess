@@ -76,6 +76,9 @@ constexpr int DAG_CLOCK_SPLIT = 70;
 inline uint64_t dag_key(const Board& b) {
 	return b._zobrist_key ^ (b._half_moves_count >= DAG_CLOCK_SPLIT ? (uint64_t)(b._half_moves_count + 1) * 0xD6E8FEB86659FD93ULL : 0);
 }
+// Out-of-line access for the tests
+uint64_t dag_key_of(const Board& b) { return dag_key(b); }
+uint32_t q_path_draws_count();
 
 // Hard time deadline (see exploration.h). Sample counter is file-local.
 std::atomic<clock_t> g_search_deadline{0};
@@ -160,6 +163,11 @@ constexpr uint8_t display_repetition_limit = 3;
 // position); on probe, rebuild it using the _moves_count of the current node.
 // Mate threshold = the is_eval_mate / #1 idiom (10*|e| > mate_value), robust:
 // robuste : |stored| ~ mate_value(1e8) - D*mate_ply + mc*mate_ply, mc/D petits.
+// Count of path-local repetition draws met by quiescence on this thread. A node
+// compares it at entry and before its TT stores: a change means a score below
+// depends on the path history (graph history interaction), so it is not stored.
+thread_local uint32_t g_q_path_draws = 0;
+
 inline int tt_normalize_mate(int eval, int moves_count) {
 	if (10 * abs(eval) > mate_value)
 		return eval + (eval > 0 ? 1 : -1) * moves_count * mate_ply;
@@ -237,6 +245,7 @@ uint8_t position_history_count(const PositionHistory& path_history, Board& board
 }
 
 } // namespace
+uint32_t q_path_draws_count() { return g_q_path_draws; }
 
 // The repetition state is path-local: it depends on the exact move sequence that led to
 // the current node, so it must stay outside Node/Board state if we want transpositions later.
@@ -1296,7 +1305,14 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 		const Evaluation old_deep_evaluation = deep_snapshot(child);
 		const int old_quiescence_depth = child->_quiescence_depth;
 
+		const uint32_t q_path_draws_before = g_q_path_draws;
 		child->quiescence(board_buffer, eval, child_depth, alpha, beta, -INT32_MAX, INT32_MAX, network, true, 0, &branch_history);
+		// The leaf value holds a repetition draw of THIS path: unpublish the node, a
+		// transposition reached without that history must build its own (no GHI).
+		if (created_new_node && g_tt_node_dag && !g_shared_tree && g_q_path_draws != q_path_draws_before) {
+			const auto it = node_map.find(dag_key(*child->_board));
+			if (it != node_map.end() && it->second == child) node_map.erase(it);
+		}
 
 		// If the child had a deeper quiescence result before, restore it.
 		// This prevents selective deepening (depth 0) from overwriting a correct
@@ -2572,6 +2588,8 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 	// Stand pat
 	const int stand_pat = _deep_evaluation._value * color;
 	const int original_alpha = alpha;
+	// Path-local repetition draws seen below this node so far (see g_q_path_draws)
+	const uint32_t q_path_draws_at_entry = g_q_path_draws;
 
 	// TT Probe
 	const ZobristEntry* tt_entry = transposition_table.probe(_board->_zobrist_key);
@@ -2930,6 +2948,10 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 				PathScope _ps(branch_history, *child->_board);
 				score = - child->quiescence(board_buffer, eval, new_depth - 1, search_alpha, search_beta, -beta, -alpha, network, false, beta_margin, &branch_history);
 			}
+			// A quiet move to a terminal draw is a repetition of this path (or, rarely,
+			// a stalemate): either way the score is not stored as a value of the position.
+			if (child->_is_terminal && child->_deep_evaluation._value == 0 && !move.is_capture())
+				g_q_path_draws++;
 			int previous_child_nodes = 0;
 			if (g_shared_tree) {
 				NodeLock lk(this);
@@ -2955,7 +2977,8 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 			// Fail-high: propagate the cutting child's searched evaluation BEFORE
 			// returning, so the parent never reads a stale static value here.
 			_deep_evaluation = child->_deep_evaluation;
-			transposition_table.store(_board->_zobrist_key, tt_normalize_mate(score, _board->_moves_count), depth, TT_BETA); // #5: store actual score, not beta
+			if (g_q_path_draws == q_path_draws_at_entry)
+				transposition_table.store(_board->_zobrist_key, tt_normalize_mate(score, _board->_moves_count), depth, TT_BETA); // #5: store actual score, not beta
 			_time_spent += clock() - begin_monte_time;
 			QCOUNT(beta2);
 			return beta;
@@ -3033,7 +3056,10 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 		tt_flag = TT_STANDPAT;
 	else
 		tt_flag = TT_EXACT;
-	transposition_table.store(_board->_zobrist_key, tt_normalize_mate(alpha, _board->_moves_count), depth, tt_flag); // #3 canonised mate
+	// A value that depends on a path-local repetition draw below is not a value of
+	// the position: storing it would hand the draw to every transposition.
+	if (g_q_path_draws == q_path_draws_at_entry)
+		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(alpha, _board->_moves_count), depth, tt_flag); // #3 canonised mate
 
 	// Computation time
 	_time_spent += clock() - begin_monte_time;
