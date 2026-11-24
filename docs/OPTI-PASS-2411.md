@@ -14,7 +14,7 @@
 - Not merged, because they are archives:
   - `feature/tt-main-search` (104 commits, May 2026 TT saga). Main was reset away from it on 2026-05-24.
   - `backup/main-local-20260905` (71 commits, backup).
-  - Deleting them is Martin's call.
+  - Both are kept (Martin, 2026-11-24: "docs only, delete nothing").
 - Commits on this branch:
   - `82598fe` fix(search): keep path-local repetition draws out of the TT and the DAG
   - `dfcf00a` perf(eval): reuse per-thread scratch boards in check and queen safety terms
@@ -25,7 +25,7 @@
   - `4ba6cf6` fix(shared): release shared-tree claims on every exit (test Search.SharedTreeFourThreadsSane)
   - One docs commit for this update
 
-- Archives (Martin, 2026-11-24: "integrate everything, then delete"): backup/main-local-20260905 had all 71 commits already in main; feature/tt-main-search had 54 commits not in main: its 17 design notes and an index of the 54 commits are imported in docs/archive/2026-05-tt-main-search/ (ee5eb8f); its May code (attempts on exploration.cpp, abandoned on 2026-05-24 and superseded by the exact DAG) is not ported. Both branches are kept in the verified bundle C:/Users/poiro/Documents/opti_chess-archives/opti_chess-archives-2026-11-24.bundle, then deleted locally and on GitHub (feature/tt-main-search).
+- Archives (Martin, 2026-11-24, first "integrate everything, then delete", then "docs only, delete nothing"): backup/main-local-20260905 had all 71 commits already in main; feature/tt-main-search had 54 commits not in main: its 17 design notes and an index of the 54 commits are imported in docs/archive/2026-05-tt-main-search/ (ee5eb8f); its May code (attempts on exploration.cpp, abandoned on 2026-05-24 and superseded by the exact DAG) is not ported. Both branches are also saved in the verified bundle C:/Users/poiro/Documents/opti_chess-archives/opti_chess-archives-2026-11-24.bundle. They had been deleted on the first answer, then were restored from that bundle on the second (same tips 987bbb4 and 2fff765, feature/tt-main-search pushed back to GitHub).
 
 ## Transposition fixes
 
@@ -142,7 +142,7 @@ Next targets (not done; each needs its own measured session):
   - Commented-out code in eval_*.cpp.
   - `GraphGame::drain` has no caller.
   - FEN without king (TD-015).
-- Archive branches `feature/tt-main-search` and `backup/main-local-20260905`: deletion is Martin's call.
+- Archive branches `feature/tt-main-search` and `backup/main-local-20260905`: kept (Martin: delete nothing).
 - Ratios are the median of the per-round paired ratios (perf_compare.ps1), not the ratio of the medians (80.00 / 78.91 = 1.014 for perft).
 
 ## Reproduce

@@ -1,10 +1,9 @@
 # Archive: feature/tt-main-search (May 2026, issue #11)
 
-Imported on 2026-11-24 before the branch was deleted (Martin: "integrate everything, then delete").
-Tip `987bbb4`, merge base with main `6ddecde`. Full history: git bundle
-`C:/Users/poiro/Documents/opti_chess-archives/opti_chess-archives-2026-11-24.bundle`
-(`git clone <bundle> -b feature/tt-main-search` restores it; it also holds `backup/main-local-20260905`,
-whose 71 commits all have an equivalent in main).
+Docs imported on 2026-11-24 (Martin: "docs only, delete nothing"). The branch itself is kept,
+locally and on GitHub. Tip `987bbb4`, merge base with main `6ddecde`. An extra offline copy of its
+history (and of `backup/main-local-20260905`, whose 71 commits all have an equivalent in main) is in
+the git bundle `C:/Users/poiro/Documents/opti_chess-archives/opti_chess-archives-2026-11-24.bundle`.
 
 ## What this branch was
 
