@@ -6,7 +6,7 @@
 - Transposition fixes: quiescence and the DAG no longer store or share path-dependent repetition draws.
 - Bench signature changes (bench position 2 only). Puzzle score unchanged within noise.
 - Speed: +1.8 % nodes/s on bench 2000 from two kept optimisations. The profile is flat; the large optimisations were not reached in this pass.
-- Gtest CI set 175/175, perft-suite 7/7, UCI smoke OK.
+- Gtest CI set 176/176, perft-suite 7/7, UCI smoke OK.
 
 ## Branch state and merges
 
@@ -21,6 +21,9 @@
   - `8c14e32` perf(eval): generate each side's move list once per evaluation
   - `0f14601` test: remove the temporary leak census test
   - One docs commit: this report, AGENTS.md, docs/AUDIT.md, docs/ARCHITECTURE.md
+  - `d91e65f` fix(search): flag leaves with a quiescence path draw for the TT and shared publish (also holds the shared-claim guard)
+  - `4ba6cf6` fix(shared): release shared-tree claims on every exit (test Search.SharedTreeFourThreadsSane)
+  - One docs commit for this update
 
 ## Transposition fixes
 
@@ -58,17 +61,38 @@ Rejected and reverted:
 - Eval cache 2^17 -> 2^20 entries: x1.013, inside the noise, +48 MB per thread.
 - `sort_moves` computing only the opponent's control map: no measurable gain (x1.00).
 
+## Main-search TT and shared tree (Martin, 2026-11-24 16:23: keep and fix both)
+
+- Martin decided to keep both the scalar main-search TT (`g_tt_main_search`, env `OPTI_TT_MAIN=1`, GUI key I) and the shared-tree mode (`OPTI_SHARED=1` with `OPTI_THREADS>1`), and to fix them.
+- Measured on the final build (5000 puzzles, NODES-500, SEED-42):
+  - Main-search TT on: 4025 vs 4024 off (1 vs 2 discordant, chi2 0.0): no harm. Under the exact DAG it is only probed on positions absent from `node_map`, so its effect is small.
+  - Tree mode on Fine #70 (`OPTI_NO_DAG=1`, 100000 iterations): no longer spins, 0.72 s vs 0.83 s without TT. The May 2026 failure (14x iterations, NPS 40k -> 7k) came from frozen TT leaves, since replaced by seeded leaves.
+  - Shared tree, 4 threads, same total budget (500 nodes split): 3723 vs 3664 for separate trees (chi2 7.81, shared significantly better). Both below single thread 4024, as expected at equal total budget. No crash over 5000 puzzles.
+- Fixes (commits: see git log):
+  - (a) A leaf (and the search root) whose quiescence met a path-local repetition draw is flagged (`_q_path_tainted`): never written to the main-search TT, never published in `node_map`.
+  - (b) Shared mode published new nodes in `node_map` without the single-thread rule. Positions repeating the current path and flagged leaves are now excluded there too.
+  - (c) Shared-tree claims (placeholder edges) are released on every exit of `explore_new_move` (RAII guard) and on the quiescence "no free board" exit. That exit left a placeholder that no thread could ever fill.
+  - (d) New test `Search.SharedTreeFourThreadsSane`: first test of the shared mode. 4 threads, 4 positions, 3 rounds, legal move and no stall.
+- Tried, not adopted:
+  - Propagating the flag to every ancestor (so shared ancestors of a contaminated leaf are unpublished too). Correct in principle (test `DagAncestorsOfPathDrawNotShared` red before, green after), but it broke `Endgame.Fine70ExactDagSolvesLadder` (S4 played Kd3, S7 Kb2): it removed much of the DAG sharing in that ending. Reverted. The ancestors of a contaminated leaf stay shared. Open point.
+  - Refunding shared-tree NODES budget. A descent that meets another thread's claim in flight returns without reaching the root but still uses one iteration of the thread's share. On the Rxe7 position the root got about 50 % of its budget (median 248 root iterations for a 500 budget, over the 5000 puzzles). Looping until the root reaches the budget gave it the full budget (median 543) but made puzzles worse: 3609 vs 3723 (chi2 22.9). Not adopted: at equal root iterations the shared tree is weaker (threads herd onto the same line), which the lost iterations were hiding. Open point.
+- Validation of the kept fixes:
+  - Single-thread puzzles 4024 = 4024 (identical). Main-search TT puzzles 4025 = 4025.
+  - Shared-tree puzzles 3749 vs 3723 (chi2 2.14, not significant).
+  - Bench signature unchanged `d15ff8d87b39ef8b`. Perft 7/7.
+  - gtest CI set: 176/176 on this build.
+
 ## Before/after
 
 Clean builds, toolset MSVC 195237032. Speed = interleaved A/B, 5 rounds, pinned on one core, median [min-max].
 
-| Metric | Before (main fa3125b) | After (0f14601) | Change |
+| Metric | Before (main fa3125b) | After (0f14601; 4ba6cf6 keeps the same default search) | Change |
 |---|---:|---:|---|
 | perft-suite full | 7/7, 78.91 Mnps [68.97-79.97] | 7/7, 80.00 Mnps [78.41-80.44] | x1.017 (perft code unchanged: noise) |
 | bench 2000 nodes/s | 62 935 [61 266-64 477] | 64 054 [62 853-64 460] | x1.018 [1.000-1.033] |
 | bench 2000 nodes / signature | 676 248 / 4036f83b6901fa85 | 676 561 / d15ff8d87b39ef8b | TT fix only |
 | search startpos 50 000 iterations (median of 3, pinned) | 10.46 s | 10.45 s | same tree (488 646 boards, e2e4, +49) |
-| gtest CI set | 173/173 | 175/175 | +3 TT tests, -1 diagnostic test |
+| gtest CI set | 173/173 | 176/176 | +4 tests (3 TT, 1 shared tree), -1 diagnostic test |
 | 5000 puzzles NODES-500 | 4025 | 4024 | chi2 0.0 (n.s.) |
 | UCI smoke | OK | OK (d2d4, a5b4) | |
 
@@ -104,12 +128,11 @@ Next targets (not done; each needs its own measured session):
 ## Not done / open questions
 
 - Full code cleanup not done.
+- Martin decided to keep and fix both (see section above). Open: shared ancestors of a contaminated leaf; shared-tree herding at equal budget; the remaining TEMPORARY bisection switches in the shared path (`OPTI_NOHEADSTART`, `OPTI_MAIN_IDLE`, `OPTI_NOPLACEHOLDER`) were kept.
 - Waiting for Martin's decisions:
-  - Remove or keep the scalar main-search TT (`g_tt_main_search`) and the shared-tree mode `OPTI_SHARED`.
   - Commented-out code in eval_*.cpp.
   - `GraphGame::drain` has no caller.
   - FEN without king (TD-015).
-- Scalar main-search TT: not settled by Martin's answer.
 - Archive branches `feature/tt-main-search` and `backup/main-local-20260905`: deletion is Martin's call.
 - Ratios are the median of the per-round paired ratios (perf_compare.ps1), not the ratio of the medians (80.00 / 78.91 = 1.014 for perft).
 
