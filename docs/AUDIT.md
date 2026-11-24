@@ -131,7 +131,7 @@ paths), **low** (dead code, cosmetic, latent).
 | B-18 | low | neural_network.cpp | `input_from_fen` writes past the 768 inputs on malformed FEN and parses the side-to-move `b` as a bishop; the copy constructor copies nothing. Not wired into the eval. | READ | open (dead module, see S-2) |
 | B-19 | low | tests.cpp:526-539, :650-654 | Tests.txt rewrite ignores stream/remove/rename errors: a failed write followed by `remove` loses the file. | READ | open (legacy in-GUI harness) |
 | B-20 | low | board_fen.cpp | `from_fen` writes `main_GUI` globals (initial FEN, PGN, orientation, game tree): Board depends on the GUI and races with PuzzleRunner worker threads (OPTI_THREADS>1). | READ | open, structural (S-3) |
-| B-21 | low | zobrist.cpp:120 | `g_tt_probe_scale` is a plain static used by every search thread. | READ (threaded mode only) | open |
+| B-21 | low | zobrist.cpp:120 | `g_tt_probe_scale` is a plain static used by every search thread. | READ (threaded mode only) | fixed in 82598fe: now `static thread_local`, test `TranspositionTable.ProbeScaleIsPerThread` |
 | B-22 | low | exploration.cpp | 2508-line stale copy of the search, compiled by no target, inconsistent with exploration.h (would not link). | READ | removed in phase 3 (S-2) |
 | B-23 | info | AGENTS.md, opti_chess/CLAUDE.md | Build output path `build/release/Release` is stale (real: `opti_chess/build/windows-release/Release`); CLAUDE.md still says queen-only promotions and C++17. | READ | docs updated with this audit |
 Additional observation (not a code defect, logged for reproducibility): searches in one
