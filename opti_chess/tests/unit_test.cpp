@@ -3912,6 +3912,40 @@ TEST(Search, DagLeafWithPathDrawNotShared) {
 	monte_board_buffer.reset(); monte_node_buffer.reset(); transposition_table.clear(); node_map.clear();
 }
 
+// Shared-tree mode (OPTI_SHARED=1, OPTI_THREADS>1) had no test (TD-009). Four
+// threads refine one tree: every run must end with a legal move and no stall. A
+// descent that meets another thread's claim in flight returns without reaching the
+// root, so the root may count fewer iterations than the budget (measured ~50% on
+// the Rxe7 position; refunding them made the NODES-500 puzzles worse, not adopted).
+TEST(Search, SharedTreeFourThreadsSane) {
+	const char* fens[] = {
+		"r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
+		"8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1",
+		"2kr1r2/Q7/2p5/7P/1PP5/4Pp2/P7/2K5 w - - 0 1",
+		"r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2b1/PqP3PP/7K w - - 0 25",
+	};
+	_putenv_s("OPTI_THREADS", "4");
+	_putenv_s("OPTI_SHARED", "1");
+	for (int round = 0; round < 3; round++) {
+		for (const char* fen : fens) {
+			Puzzle p;
+			p.fen = fen;
+			const PuzzleResult r = PuzzleRunner::run(p, BudgetMode::NODES, 4000);
+			Board b;
+			b.from_fen(fen);
+			b.get_moves();
+			bool legal = false;
+			for (int i = 0; i < b._got_moves; i++)
+				if (b._moves[i] == r.chosen_move) legal = true;
+			EXPECT_TRUE(legal) << fen << " round " << round;
+			EXPECT_GE(r.iterations, 1000) << fen << " round " << round; // no stall (a share lost to claims in flight is not refunded)
+		}
+	}
+	_putenv_s("OPTI_THREADS", "");
+	_putenv_s("OPTI_SHARED", "");
+	EXPECT_FALSE(g_shared_tree);
+}
+
 // B-21: the probe scale selects which entries probe() returns. The table is
 // thread_local, so the scale must be too: a thread switching to the MCTS scale
 // must not hide the quiescence entries of another thread's table.
