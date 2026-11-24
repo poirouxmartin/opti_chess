@@ -15,6 +15,13 @@
 #include <utility>
 #include <iomanip>
 #include <vector>
+
+// Scratch boards reused by the king/queen safety terms: a Board is 648 bytes with
+// default member initialisers, too costly to construct on every evaluation.
+static Board& eval_scratch_board(int slot) {
+	thread_local Board boards[2];
+	return boards[slot];
+}
 thread_local long long g_ks_hits = 0;
 thread_local long long g_ks_miss = 0;
 thread_local long long g_ks_clears = 0;
@@ -872,8 +879,9 @@ int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap
 	const Pos king_pos = color ? _black_king_pos : _white_king_pos;
 	const int king_sq = king_pos.row * 8 + king_pos.col;
 
-	// Look at every possible move for the player
-	Board b(*this);
+	// Look at every possible move for the player (per-thread scratch board: no construction per call)
+	Board& b = eval_scratch_board(0);
+	b.copy_data(*this, false, false);
 	b._player = !color;
 	if (b.in_check()) // FIXME?
 		return 0;
@@ -2445,8 +2453,9 @@ int Board::get_queen_safety(bool color, const EvalControls& ctx) const {
 	for (uint8_t q = 0; q < queens_count; q++)
 		queens_mask |= 1ULL << (queens_pos[q].row * 8 + queens_pos[q].col);
 
-	// Look at every opponent move
-	Board b(*this);
+	// Look at every opponent move (per-thread scratch board: no construction per call)
+	Board& b = eval_scratch_board(1);
+	b.copy_data(*this, false, false);
 	b._player = !color;
 	b.get_moves();
 
