@@ -797,7 +797,9 @@ void Node::grogros_zero(BoardBuffer* board_buffer, Evaluator* eval, const double
 
 	// INITIALISATION
 	if (!_initialized) {
+		const uint32_t q_path_draws_before = g_q_path_draws;
 		quiescence(board_buffer, eval, quiescence_depth, alpha, beta, -INT32_MAX, INT32_MAX, network, true, 0, base_path_history);
+		if (g_q_path_draws != q_path_draws_before) _q_path_tainted = true; // see explore_new_move
 		_iterations++;
 	}
 
@@ -1037,6 +1039,13 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 			if (it != _children.end() && it->second._node == nullptr) { _children.erase(it); g_dbg_claims.fetch_add(1000000, std::memory_order_relaxed); }
 		}
 	};
+
+	// Every exit drops an unpublished claim, including those without an explicit
+	// drop_claim() (a placeholder left behind blocks the move for every thread).
+	struct ClaimGuard {
+		decltype(drop_claim)& drop;
+		~ClaimGuard() { drop(); }
+	} claim_guard{ drop_claim };
 
 	// #7 / B-1 - single threaded history (no more per-move copy).
 	PositionHistory& branch_history = *path_history;
@@ -1309,9 +1318,12 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 		child->quiescence(board_buffer, eval, child_depth, alpha, beta, -INT32_MAX, INT32_MAX, network, true, 0, &branch_history);
 		// The leaf value holds a repetition draw of THIS path: unpublish the node, a
 		// transposition reached without that history must build its own (no GHI).
-		if (created_new_node && g_tt_node_dag && !g_shared_tree && g_q_path_draws != q_path_draws_before) {
-			const auto it = node_map.find(dag_key(*child->_board));
-			if (it != node_map.end() && it->second == child) node_map.erase(it);
+		if (g_q_path_draws != q_path_draws_before) {
+			child->_q_path_tainted = true;
+			if (g_tt_node_dag && !g_shared_tree) {
+				const auto it = node_map.find(dag_key(*child->_board));
+				if (it != node_map.end() && it->second == child) node_map.erase(it);
+			}
 		}
 
 		// If the child had a deeper quiescence result before, restore it.
@@ -1373,7 +1385,9 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 				_children[move]._propagated_nodes = g_tt_node_dag ? 0 : (int)child->_nodes;
 				child->_parent_count++;
 				if (_children[move]._chosen_iterations == 0) _children[move]._chosen_iterations = 1;
-				if (g_tt_node_dag) {
+				// Same publication rule as the single-thread path: never a path-local node
+				// (repetition of this path, or a leaf whose quiescence met a path draw)
+				if (g_tt_node_dag && !child->_q_path_tainted && !position_is_draw_by_repetition(branch_history, *child->_board)) {
 					std::lock_guard<std::mutex> mlock(g_node_map_mutex);
 					enforce_node_map_cap();
 					node_map[dag_key(*child->_board)] = child;
@@ -1395,7 +1409,9 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 				_children[move]._propagated_nodes = g_tt_node_dag ? 0 : (int)child->_nodes;
 				child->_parent_count++;
 				if (_children[move]._chosen_iterations == 0) _children[move]._chosen_iterations = 1;
-				if (g_tt_node_dag) {
+				// Same publication rule as the single-thread path: never a path-local node
+				// (repetition of this path, or a leaf whose quiescence met a path draw)
+				if (g_tt_node_dag && !child->_q_path_tainted && !position_is_draw_by_repetition(branch_history, *child->_board)) {
 					std::lock_guard<std::mutex> mlock(g_node_map_mutex);
 					enforce_node_map_cap();
 					node_map[dag_key(*child->_board)] = child;
@@ -1762,7 +1778,7 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 
 	// #11 Plan A - write-back of the refined value (never a path-local draw).
 	// side-to-move like the quiescence stores, otherwise the sign is flipped for Black.
-	if (g_tt_main_search && !_is_terminal && _deep_evaluation._evaluated && !(store_local && path_dependent)) {
+	if (g_tt_main_search && !_is_terminal && !_q_path_tainted && _deep_evaluation._evaluated && !(store_local && path_dependent)) {
 		transposition_table.store(_board->_zobrist_key,
 			tt_normalize_mate(_deep_evaluation._value * _board->get_color(), _board->_moves_count), // #3
 			tt_writeback_depth(_nodes), TT_EXACT);
@@ -1922,6 +1938,7 @@ static void reset_node_fields(Node* node) {
 	node->_is_active = false;
 	node->_is_stand_pat_eval = true;
 	node->_has_path_value = false;
+	node->_q_path_tainted = false;
 }
 
 // Arenas full: collapses the subtrees of the nodes visited fewer than
@@ -2859,6 +2876,13 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 				// Buffer full
 				if (new_board == nullptr) {
 					_time_spent += clock() - begin_monte_time;
+					// Release our shared-tree claim: a placeholder left behind is never
+					// filled, the move stays unexplorable and threads spin on this node
+					if (g_shared_tree && q_claimed) {
+						NodeLock lk(this);
+						auto it = _children.find(move);
+						if (it != _children.end() && it->second._node == nullptr) _children.erase(it);
+					}
 					return alpha;
 				}
 
@@ -3909,6 +3933,7 @@ Node* NodeBuffer::get_first_free_node() {
 	node->_time_spent = 0;
 	node->_is_stand_pat_eval = true;
 	node->_has_path_value = false;
+	node->_q_path_tainted = false;
 	node->_saved_zobrist = 0;
 	return node;
 }
