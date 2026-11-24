@@ -82,6 +82,13 @@ Rejected and reverted:
   - Bench signature unchanged `d15ff8d87b39ef8b`. Perft 7/7.
   - gtest CI set: 176/176 on this build.
 
+
+Martin then confirmed the scope: all three tables (MCTS DAG, quiescence TT, main-search TT). Checks of the remaining card items:
+
+- Quiescence TT "never cleared between searches": not the case for UCI, bench and puzzles, which clear it on every search (`reset_search_state`, puzzle.cpp:29-35, called by `PuzzleRunner::run`); the CLI runs one search per process and the GUI clears it on every played move (gui.cpp:1753, 3017). "Not thread safe": the table is thread_local and its probe scale too since 82598fe (B-21).
+- Main-search TT "7 000 nodes/s instead of 40 000": no longer true. Pinned on one core, 3 rounds, build 4ba6cf6, OPTI_TT_MAIN off / on: bench 2000 60 242-63 875 / 63 703-64 092 nodes/s; tree mode (OPTI_NO_DAG=1) 300 000 iterations from an open position 122-130 s / 124-130 s; tree mode Fine #70 300 000 iterations 1.34-1.73 s / 1.19-1.32 s, and with the TT the tree plays the winning Kb1 (a1b1) instead of Ka2.
+- MCTS DAG "stale WDL value": the three refresh_graph_values variants measured on 2026-11-19 (docs/fond-1911.md) were all neutral or worse on the puzzles; nothing new adopted. The unstable test (Fine70ExactDagSolvesLadder order dependence) was fixed by c294a10 (already in main); 176/176 here.
+
 ## Before/after
 
 Clean builds, toolset MSVC 195237032. Speed = interleaved A/B, 5 rounds, pinned on one core, median [min-max].
