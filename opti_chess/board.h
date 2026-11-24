@@ -346,6 +346,11 @@ struct EvalControls {
 	SquareMap black;
 	SquareMap white_pawns;
 	SquareMap black_pawns;
+	// Legal move lists of each side (index = player, 1 = White) for this position,
+	// filled on first use by the check and queen safety terms (count -1 = not yet)
+	mutable Move side_moves[2][max_moves];
+	mutable int side_count[2] = { -1, -1 };
+	mutable bool side_in_check[2] = { false, false };
 };
 struct BoolMap
 {
@@ -919,7 +924,7 @@ public:
 	bool add_piece_controls(SquareMap* map, int i, int j, int piece) const;
 
 	// Returns the number of 'safe' checks in the position for both players
-	int get_checks_value(const SquareMap* white_controls, const SquareMap* black_controls, bool color);
+	int get_checks_value(const SquareMap* white_controls, const SquareMap* black_controls, bool color, const EvalControls* ctx = nullptr);
 
 	// Returns the move generation speed
 	int moves_generation_benchmark(uint8_t depth, bool main_call = true);
