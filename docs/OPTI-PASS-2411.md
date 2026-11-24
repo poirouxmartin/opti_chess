@@ -25,6 +25,8 @@
   - `4ba6cf6` fix(shared): release shared-tree claims on every exit (test Search.SharedTreeFourThreadsSane)
   - One docs commit for this update
 
+- Archives (Martin, 2026-11-24: "integrate everything, then delete"): backup/main-local-20260905 had all 71 commits already in main; feature/tt-main-search had 54 commits not in main: its 17 design notes and an index of the 54 commits are imported in docs/archive/2026-05-tt-main-search/ (ee5eb8f); its May code (attempts on exploration.cpp, abandoned on 2026-05-24 and superseded by the exact DAG) is not ported. Both branches are kept in the verified bundle C:/Users/poiro/Documents/opti_chess-archives/opti_chess-archives-2026-11-24.bundle, then deleted locally and on GitHub (feature/tt-main-search).
+
 ## Transposition fixes
 
 Scope, per Martin ("oui les deux"): the MCTS transposition DAG and the quiescence TT.
