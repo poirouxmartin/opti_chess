@@ -30,8 +30,8 @@ bool uci_to_move(Board& b, const string& s, Move& out) {
     return false;
 }
 
-// Applies "position" tokens to a FEN, returns the resulting FEN
-string uci_apply_position(const vector<string>& tok, const string& cur, vector<string>* info) {
+// Applies "position" tokens to a FEN, returns the resulting FEN; *history receives the game repetition history on success
+string uci_apply_position(const vector<string>& tok, const string& cur, vector<string>* info, RepetitionHistory* history) {
     if (tok.size() < 2) return cur;
     string fen;
     size_t i = 2;
@@ -61,6 +61,7 @@ string uci_apply_position(const vector<string>& tok, const string& cur, vector<s
             b.make_move(m, false, true);
         }
     }
+    if (history) *history = b._positions_history;
     return b.to_fen();
 }
 
