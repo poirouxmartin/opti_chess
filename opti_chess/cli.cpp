@@ -204,13 +204,14 @@ static int cmd_bench(int argc, char** argv) {
     return 0;
 }
 
-static void cmd_go(const vector<string>& tok, const string& fen) {
+static void cmd_go(const vector<string>& tok, const string& fen, const RepetitionHistory& hist) {
     Board b;
     b.from_fen(fen);
     bool white = b._player;
 
     Puzzle p;
     p.fen = fen;
+    p.history = hist;
     p.category = PuzzleCategory::TACTIC;
     UciBudget ub = uci_go_budget(tok, white);
 
@@ -747,6 +748,7 @@ static int cmd_absolve(int argc, char** argv) {
 
 static int cmd_uci() {
     string cur = UCI_START_FEN;
+    RepetitionHistory hist;
     string line;
     while (getline(cin, line)) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
@@ -765,12 +767,15 @@ static int cmd_uci() {
             cout << "readyok" << endl;
         } else if (c == "ucinewgame") {
             cur = UCI_START_FEN;
+            hist.clear();
         } else if (c == "position") {
             vector<string> info;
-            cur = uci_apply_position(tok, cur, &info);
+            RepetitionHistory h; // stays empty when the position is rejected
+            cur = uci_apply_position(tok, cur, &info, &h);
+            if (!h.empty()) hist = h;
             for (const string& msg : info) cout << msg << endl;
         } else if (c == "go") {
-            cmd_go(tok, cur);
+            cmd_go(tok, cur, hist);
         } else if (c == "quit") {
             return 0;
         }

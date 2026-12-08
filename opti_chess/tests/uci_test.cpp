@@ -112,6 +112,43 @@ TEST(Uci, ApplyPositionFenWithMoves) {
     EXPECT_EQ(fen_field(fen, 0), "4k3/8/8/8/8/8/8/5RK1");
 }
 
+TEST(Uci, PositionReturnsRepetitionHistory) {
+    RepetitionHistory history;
+    string fen = uci_apply_position(
+        toks({"position", "startpos", "moves", "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"}),
+        UCI_START_FEN, nullptr, &history);
+    ASSERT_FALSE(history.empty());
+    Board b;
+    b.from_fen(fen);
+    auto it = history.find(b._zobrist_key);
+    ASSERT_NE(it, history.end());
+    EXPECT_EQ(it->second, 3);
+}
+
+TEST(Uci, SearchSeesGameRepetition) {
+    RepetitionHistory history;
+    string fen = uci_apply_position(
+        toks({"position", "fen", "k7/8/8/8/8/1q6/7K/8", "w", "-", "-", "0", "1", "moves",
+            "h2g1", "a8b8", "g1h1", "b8a8", "h1g1", "a8b8", "g1h1", "b8a8"}),
+        UCI_START_FEN, nullptr, &history);
+    Board b;
+    b.from_fen(fen);
+
+    Puzzle p;
+    p.fen = fen;
+    p.category = PuzzleCategory::TACTIC;
+
+    // Without the game history the engine sees a lost position (black up a queen)
+    PuzzleResult r_fen_only = PuzzleRunner::run(p, BudgetMode::NODES, 3000.0);
+    EXPECT_LT(r_fen_only.searched_eval_cp, -500);
+
+    // With it, h1g1 makes the third occurrence: draw
+    p.history = history;
+    PuzzleResult r = PuzzleRunner::run(p, BudgetMode::NODES, 3000.0);
+    EXPECT_EQ(move_to_uci(b, r.chosen_move), "h1g1");
+    EXPECT_LT(abs(r.searched_eval_cp), 100);
+}
+
 TEST(Uci, GoBudgetPrecedence) {
     UciBudget u = uci_go_budget(toks({"go", "nodes", "500", "movetime", "100"}), true);
     EXPECT_EQ(u.mode, BudgetMode::NODES);

@@ -16,7 +16,10 @@ bool uci_to_move(Board& b, const std::string& s, Move& out);
 
 // Applies "position startpos|fen ... [moves ...]" tokens to the current FEN and returns the new FEN.
 // Bad FEN keeps current; an illegal move stops the move list. Diagnostics are appended to *info (no newline).
-std::string uci_apply_position(const std::vector<std::string>& tok, const std::string& current, std::vector<std::string>* info = nullptr);
+// On success *history (if given) receives the repetition history of the game (positions before the root included);
+// it is left untouched on a bad FEN or unknown token.
+std::string uci_apply_position(const std::vector<std::string>& tok, const std::string& current, std::vector<std::string>* info = nullptr,
+	RepetitionHistory* history = nullptr);
 
 struct UciBudget {
 	BudgetMode mode = BudgetMode::NODES;

@@ -106,6 +106,7 @@ struct Puzzle {
     string theme;
     string name;
     vector<RatedMove> allowed_moves;
+    RepetitionHistory history; // game positions before the root (UCI move list); empty = FEN only
 
     bool is_eval_puzzle = false;
     int expected_eval_cp = 0;

@@ -51,6 +51,7 @@ static const int kThreadTTSize = 1 << 20;
 
 struct ParallelWork {
     string fen;
+    RepetitionHistory history; // game positions before the root (empty = FEN only)
     Evaluator* evaluator = nullptr;
     int quiescence_depth = 10;
     double alpha = 0.005, beta = 5.0, gamma = 1.10;
@@ -118,6 +119,7 @@ static void run_search_share(ParallelWork* w) {
     }
     else {
         b.from_fen(w->fen);
+        if (!w->history.empty()) b._positions_history = w->history;
     }
     if (w->iters > 0) {
         if (g_shared_trace) { fprintf(stderr, "[SHARE] iters=%d\n", w->iters); fflush(stderr); }
@@ -231,6 +233,8 @@ PuzzleResult PuzzleRunner::run(const Puzzle& p, BudgetMode mode, double budget,
 
     Board b;
     b.from_fen(p.fen);
+    // from_fen resets the history to the root alone; restore the game positions before it
+    if (!p.history.empty()) b._positions_history = p.history;
 
     if (!evaluator) {
         static Evaluator default_eval;
@@ -372,7 +376,7 @@ PuzzleResult PuzzleRunner::run(const Puzzle& p, BudgetMode mode, double budget,
         vector<ParallelWork> works((size_t)n_threads);
         for (int t = 0; t < n_threads; t++) {
             ParallelWork& w = works[(size_t)t];
-            w.fen = p.fen; w.evaluator = evaluator;
+            w.fen = p.fen; w.history = p.history; w.evaluator = evaluator;
             w.quiescence_depth = quiescence_depth;
             w.alpha = alpha; w.beta = beta; w.gamma = gamma;
             w.thread_index = t; w.thread_count = n_threads;

@@ -1879,10 +1879,41 @@ Move Node::get_most_explored_child_move() {
 	if (!proven_win_move.is_null_move())
 		return proven_win_move;
 
-	if (!best_unlost.is_null_move())
-		return best_unlost;
+	const Move chosen = !best_unlost.is_null_move() ? best_unlost : best_move;
 
-	return best_move;
+	// Terminal children get no visits, so a terminal draw (insufficient material,
+	// stalemate) or a threefold repetition never shows in _chosen_iterations. An
+	// exact value that beats the value of the most visited move must be played.
+	// Threefold uses the game history held by the root board.
+	if (has_board && !chosen.is_null_move()) {
+		const auto chosen_it = _children.find(chosen);
+		if (chosen_it != _children.end() && chosen_it->second._node != nullptr) {
+			const int v_chosen = chosen_it->second._node->_deep_evaluation._value * node_color;
+			Move exact_move = Move();
+			int exact_value = 0;
+			for (auto const& [move, child_link] : _children) {
+				if (child_link._node == nullptr) continue;
+				int value;
+				if (child_link._node->_is_terminal) {
+					value = child_link._node->_deep_evaluation._value * node_color;
+				} else if (child_link._node->_board != nullptr) {
+					const auto h = _board->_positions_history.find(child_link._node->_board->_zobrist_key);
+					if (h == _board->_positions_history.end() || h->second < 2) continue;
+					value = 0;
+				} else {
+					continue;
+				}
+				if (exact_move.is_null_move() || value > exact_value) {
+					exact_value = value;
+					exact_move = move;
+				}
+			}
+			if (!exact_move.is_null_move() && exact_value > v_chosen)
+				return exact_move;
+		}
+	}
+
+	return chosen;
 }
 
 // Free-list recycling of a detached node and its board (spec section 5).

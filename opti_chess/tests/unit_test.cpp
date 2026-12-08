@@ -3667,6 +3667,19 @@ TEST(Puzzle, Qg7MateRegression) {
 	EXPECT_GE(r.score, 0.5);
 }
 
+// Nxg5 captures the queen into K+N vs K (terminal draw, never visited): every
+// visited move loses, so the exact draw must be played.
+TEST(Search, PlaysTerminalDrawWhenLost) {
+	Puzzle p;
+	p.fen = "7k/8/8/6q1/8/5N2/8/7K w - - 0 1";
+	p.category = PuzzleCategory::TACTIC;
+	auto r = PuzzleRunner::run(p, BudgetMode::NODES, 3000);
+	EXPECT_EQ(r.chosen_move.start_row, 2);
+	EXPECT_EQ(r.chosen_move.start_col, 5);
+	EXPECT_EQ(r.chosen_move.end_row, 4);
+	EXPECT_EQ(r.chosen_move.end_col, 6);
+}
+
 // Perpetual by repetition (game rule, FIDE threefold):
 // 2kr1r2/Q7/2p5/7P/1PP5/4Pp2/P7/2K5 w, Qb6 f2 Qxc6+ Kb8 Qb6+ Kc8
 // Qc6+ ... must draw EXACTLY at the 3rd Qc6+ (count 3), never before
