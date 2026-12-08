@@ -117,7 +117,9 @@ bool TranspositionTable::contains(uint64_t key) const {
 
 inline constexpr int TT_MCTS_DEPTH_FLOOR = 256;
 
-static int g_tt_probe_scale = 0; // 0 = quiescence scale (default), 1 = MCTS scale; set via tt_set_probe_scale()
+// Per thread, like the table it filters (B-21: a shared static let one thread's
+// MCTS-scale probes hide another thread's quiescence entries).
+static thread_local int g_tt_probe_scale = 0; // 0 = quiescence scale (default), 1 = MCTS scale; set via tt_set_probe_scale()
 void tt_set_probe_scale(int scale) { g_tt_probe_scale = scale; }
 
 inline uint8_t tt_scale_of(int depth) {

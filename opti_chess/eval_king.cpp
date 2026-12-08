@@ -15,6 +15,31 @@
 #include <utility>
 #include <iomanip>
 #include <vector>
+
+// Scratch boards reused by the king/queen safety terms: a Board is 648 bytes with
+// default member initialisers, too costly to construct on every evaluation.
+static Board& eval_scratch_board(int slot) {
+	thread_local Board boards[2];
+	return boards[slot];
+}
+
+// b.get_moves() for b._player, served from the per-evaluation cache when that side's
+// list was already generated for this position (get_moves only writes _moves,
+// _got_moves and _player_in_check)
+static void get_side_moves(Board& b, const EvalControls* ctx) {
+	if (ctx == nullptr) { b.get_moves(); return; }
+	const int side = b._player ? 1 : 0;
+	if (ctx->side_count[side] >= 0) {
+		memcpy(b._moves, ctx->side_moves[side], ctx->side_count[side] * sizeof(Move));
+		b._got_moves = static_cast<decltype(b._got_moves)>(ctx->side_count[side]);
+		b._player_in_check = ctx->side_in_check[side];
+		return;
+	}
+	b.get_moves();
+	memcpy(ctx->side_moves[side], b._moves, b._got_moves * sizeof(Move));
+	ctx->side_count[side] = b._got_moves;
+	ctx->side_in_check[side] = b._player_in_check;
+}
 thread_local long long g_ks_hits = 0;
 thread_local long long g_ks_miss = 0;
 thread_local long long g_ks_clears = 0;
@@ -563,8 +588,8 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 	// *** CHECKS ***
 	// --------------
 
-	const int w_checks = static_cast<int>(get_checks_value(&white_controls_map, &black_controls_map, true) * w_attacking_potential);
-	const int b_checks = static_cast<int>(get_checks_value(&white_controls_map, &black_controls_map, false) * b_attacking_potential);
+	const int w_checks = static_cast<int>(get_checks_value(&white_controls_map, &black_controls_map, true, &ctx) * w_attacking_potential);
+	const int b_checks = static_cast<int>(get_checks_value(&white_controls_map, &black_controls_map, false, &ctx) * b_attacking_potential);
 
 	//if (display_factor != 0.0f) {
 	//	main_GUI._eval_components += "Checks: " + to_string(w_checks) + " / " + to_string(b_checks) + "\n";
@@ -815,7 +840,7 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 }
 
 // Returns the number of safe checks in the position, for both sides
-int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap* /*black_controls*/, bool color)
+int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap* /*black_controls*/, bool color, const EvalControls* ctx)
 {
 	constexpr int initial_safe_check_value_default = 250;
 	constexpr int initial_unsafe_check_value_default = 5;
@@ -872,8 +897,9 @@ int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap
 	const Pos king_pos = color ? _black_king_pos : _white_king_pos;
 	const int king_sq = king_pos.row * 8 + king_pos.col;
 
-	// Look at every possible move for the player
-	Board b(*this);
+	// Look at every possible move for the player (per-thread scratch board: no construction per call)
+	Board& b = eval_scratch_board(0);
+	b.copy_data(*this, false, false);
 	b._player = !color;
 	if (b.in_check()) // FIXME?
 		return 0;
@@ -882,7 +908,7 @@ int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap
 	// FIXME *** why is another board used here?
 	// plus: use the move flags to tell whether it gives check
 	b._player = color;
-	b.get_moves();
+	get_side_moves(b, ctx);
 
 	// Save the move count before the loop (make_move sets _got_moves = -1)
 	const uint8_t num_moves = b._got_moves;
@@ -2445,10 +2471,11 @@ int Board::get_queen_safety(bool color, const EvalControls& ctx) const {
 	for (uint8_t q = 0; q < queens_count; q++)
 		queens_mask |= 1ULL << (queens_pos[q].row * 8 + queens_pos[q].col);
 
-	// Look at every opponent move
-	Board b(*this);
+	// Look at every opponent move (per-thread scratch board: no construction per call)
+	Board& b = eval_scratch_board(1);
+	b.copy_data(*this, false, false);
 	b._player = !color;
-	b.get_moves();
+	get_side_moves(b, &ctx);
 
 	// Value of a tempo per piece type (pawn, knight, bishop, rook, queen, king)
 	constexpr int tempo_values[6] = { 35, 100, 65, 50, 0, 0 };

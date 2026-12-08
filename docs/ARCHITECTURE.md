@@ -210,7 +210,7 @@ Items B-09 to B-21 of [AUDIT.md](AUDIT.md) (section 5), checked against the code
 - B-18: open. `Network::input_from_fen` can write past its 768 inputs on a malformed FEN and reads the side-to-move `b` as a black bishop (dead module).
 - B-19: open. The `Tests.txt` rewrite in `tests.cpp` calls `std::remove` and `std::rename` without checking errors (legacy harness).
 - B-20: partly fixed as G-05 of BUGS-audit.md: `Board::from_fen` no longer flips the orientation or replaces the game tree. It still writes `main_GUI._initial_fen` and `main_GUI._pgn` (`board_fen.cpp`), so it is not safe with several search threads.
-- B-21: open. `g_tt_probe_scale` in `zobrist.cpp` is a plain static shared by all threads.
+- B-21: fixed in 82598fe. `g_tt_probe_scale` in `zobrist.cpp` is now `static thread_local`; test `TranspositionTable.ProbeScaleIsPerThread`.
 
 Other limits:
 

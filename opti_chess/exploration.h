@@ -304,6 +304,11 @@ public:
 	// of path positions hashed in _path_sig. Reused only for that same set
 	// (see path_child_eval / BackupResult).
 	bool _has_path_value = false;
+	// The leaf quiescence of this node met a repetition draw of its path (scored
+	// for that path only): the node is never published in node_map nor written to
+	// the main-search TT. Ancestors are not tainted (that killed the DAG sharing
+	// Fine #70 needs). Sticky until the node is recycled.
+	bool _q_path_tainted = false;
 	uint64_t _path_dep_key = 0;
 	uint64_t _path_sig = 0;
 	Evaluation _path_value;

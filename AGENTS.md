@@ -2,7 +2,7 @@
 
 ## Description
 
-High-performance chess engine in Rust + neural-network AI (supervised NNUE and RL self-play). GUI analysis interface via raylib. Hybrid search GrogrosZero (UCT + alpha-beta + quiescence), WDL evaluation, bounded zero-allocation search.
+High-performance chess engine in C++20 (an experimental neural-network evaluation module exists but the search does not use it). GUI analysis interface via raylib. Hybrid search GrogrosZero (UCT + alpha-beta + quiescence), WDL evaluation, bounded zero-allocation search.
 
 ## Stack
 

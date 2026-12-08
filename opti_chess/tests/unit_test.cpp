@@ -3785,6 +3785,183 @@ TEST(Puzzle, Qc6RepetitionDraw) {
 	}
 }
 
+// Quiescence TT and path-local repetition draws (graph history interaction).
+// Same Qc6+ position: with the game history, the quiet check Qc6+ repeats a
+// position and is scored as a draw INSIDE quiescence. That draw belongs to this
+// path only. The quiescence result of the root must therefore not be stored in
+// the TT as a value of the position: a later quiescence of the same position
+// without that history (another path, a transposition) has to find the value it
+// would have computed on an empty table.
+TEST(TranspositionTable, QuiescenceRepetitionDrawNotStored) {
+	static Evaluator evaluator;
+	if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
+	if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
+	if (!transposition_table._init) transposition_table.init();
+	auto mv = [](int sc, int sr, int ec, int er) {
+		Move m; m.start_col = sc; m.start_row = sr; m.end_col = ec; m.end_row = er;
+		return m;
+	};
+	g_buffers_full_logged = false; g_tt_main_search = false;
+	Board b;
+	b.from_fen("2kr1r2/Q7/2p5/7P/1PP5/4Pp2/P7/2K5 w - - 0 1");
+	b.make_move(mv(0, 6, 1, 5), false, true); // Qb6
+	b.make_move(mv(5, 2, 5, 1), false, true); // f2
+	b.make_move(mv(1, 5, 2, 5), false, true); // Qxc6+
+	b.make_move(mv(2, 7, 1, 7), false, true); // Kb8
+	b.make_move(mv(2, 5, 1, 5), false, true); // Qb6+
+	b.make_move(mv(1, 7, 2, 7), false, true); // Kc8
+	const string fen = b.to_fen();
+	constexpr int qdepth = 8;
+
+	// Quiescence of the position alone, history-free path, from the given table state
+	auto fresh_q = [&]() {
+		monte_board_buffer.reset(); monte_node_buffer.reset();
+		Board* rb = monte_board_buffer.get_first_free_board();
+		rb->from_fen(fen);
+		rb->_is_active = true;
+		Node* n = monte_node_buffer.get_first_free_node();
+		n->reset(false);
+		n->_board = rb;
+		n->_is_active = true;
+		PositionHistory empty;
+		return n->quiescence(&monte_board_buffer, &evaluator, qdepth, 0.005, 5.0, -INT_MAX, INT_MAX, nullptr, true, 0, &empty);
+	};
+
+	transposition_table.clear();
+	const int v_ref = fresh_q();
+
+	// Same position reached with the game history: Qc6+ is a repetition draw here
+	transposition_table.clear();
+	monte_board_buffer.reset(); monte_node_buffer.reset();
+	Board* hb = monte_board_buffer.get_first_free_board();
+	hb->copy_data(b, false, true);
+	hb->_is_active = true;
+	Node* h = monte_node_buffer.get_first_free_node();
+	h->reset(false);
+	h->_board = hb;
+	h->_is_active = true;
+	PositionHistory ph = b._positions_history;
+	const int v_hist = h->quiescence(&monte_board_buffer, &evaluator, qdepth, 0.005, 5.0, -INT_MAX, INT_MAX, nullptr, true, 0, &ph);
+
+	// Table kept: the history-free search must not inherit the path-local draw
+	const int v_after = fresh_q();
+	cout << "q ref=" << v_ref << " hist=" << v_hist << " after=" << v_after << endl;
+	EXPECT_NE(v_hist, v_ref); // the scenario does exercise a path-local draw
+	EXPECT_EQ(v_after, v_ref);
+	monte_board_buffer.reset(); monte_node_buffer.reset(); transposition_table.clear();
+}
+
+// DAG counterpart of QuiescenceRepetitionDrawNotStored. Root = the Qc6+ line
+// after 1.Qb6 f2 2.Qxc6+ Kb8, with the game history. The leaf quiescence of the
+// child 3.Qb6+ reaches 3...Kc8 4.Qc6+, a repetition of this game: its value holds
+// a path-local draw, so the node must not be published in node_map, where any
+// transposition (without that history) would adopt it.
+uint32_t q_path_draws_count();
+uint64_t dag_key_of(const Board& b);
+TEST(Search, DagLeafWithPathDrawNotShared) {
+	static Evaluator evaluator;
+	if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
+	if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
+	auto mv = [](int sc, int sr, int ec, int er) {
+		Move m; m.start_col = sc; m.start_row = sr; m.end_col = ec; m.end_row = er;
+		return m;
+	};
+	monte_board_buffer.reset(); monte_node_buffer.reset();
+	transposition_table.clear(); node_map.clear();
+	g_buffers_full_logged = false; g_tt_main_search = false; g_tt_node_dag = true;
+	g_search_abort.store(false, std::memory_order_release);
+	g_search_deadline.store((clock_t)0, std::memory_order_release);
+	Board b;
+	b.from_fen("2kr1r2/Q7/2p5/7P/1PP5/4Pp2/P7/2K5 w - - 0 1");
+	b.make_move(mv(0, 6, 1, 5), false, true); // Qb6
+	b.make_move(mv(5, 2, 5, 1), false, true); // f2
+	b.make_move(mv(1, 5, 2, 5), false, true); // Qxc6+
+	b.make_move(mv(2, 7, 1, 7), false, true); // Kb8
+	Board* root_board = monte_board_buffer.get_first_free_board();
+	root_board->copy_data(b, false, true);
+	root_board->_is_active = true;
+	Node* root = monte_node_buffer.get_first_free_node();
+	root->reset(false);
+	root->_board = root_board;
+	root->_is_active = true;
+	const uint32_t draws_before = q_path_draws_count();
+	root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 200, 10);
+	EXPECT_GT(q_path_draws_count(), draws_before); // the scenario hits a path-local draw in quiescence
+	// Every published leaf whose value is a draw must be a draw without the history too
+	vector<pair<string, int>> zero_leaves;
+	for (auto& [k, n] : node_map)
+		if (n && n->_is_active && !n->_is_terminal && n->_iterations <= 1 && n->_deep_evaluation._value == 0)
+			zero_leaves.push_back({ n->_board->to_fen(), n->_quiescence_depth });
+	EXPECT_FALSE(node_map.empty());
+	for (auto& [fen, qd] : zero_leaves) {
+		transposition_table.clear();
+		Board* fb = monte_board_buffer.get_first_free_board();
+		ASSERT_TRUE(fb != nullptr);
+		fb->from_fen(fen);
+		fb->_is_active = true;
+		Node* fn = monte_node_buffer.get_first_free_node();
+		ASSERT_TRUE(fn != nullptr);
+		fn->reset(false);
+		fn->_board = fb;
+		fn->_is_active = true;
+		PositionHistory empty;
+		const int v = fn->quiescence(&monte_board_buffer, &evaluator, qd, 0.005, 5.0, -INT_MAX, INT_MAX, nullptr, true, 0, &empty);
+		EXPECT_EQ(v, 0) << "shared leaf holds a path-local draw: " << fen;
+	}
+	g_tt_node_dag = false;
+	monte_board_buffer.reset(); monte_node_buffer.reset(); transposition_table.clear(); node_map.clear();
+}
+
+// Shared-tree mode (OPTI_SHARED=1, OPTI_THREADS>1) had no test (TD-009). Four
+// threads refine one tree: every run must end with a legal move and no stall. A
+// descent that meets another thread's claim in flight returns without reaching the
+// root, so the root may count fewer iterations than the budget (measured ~50% on
+// the Rxe7 position; refunding them made the NODES-500 puzzles worse, not adopted).
+TEST(Search, SharedTreeFourThreadsSane) {
+	const char* fens[] = {
+		"r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
+		"8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1",
+		"2kr1r2/Q7/2p5/7P/1PP5/4Pp2/P7/2K5 w - - 0 1",
+		"r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2b1/PqP3PP/7K w - - 0 25",
+	};
+	_putenv_s("OPTI_THREADS", "4");
+	_putenv_s("OPTI_SHARED", "1");
+	for (int round = 0; round < 3; round++) {
+		for (const char* fen : fens) {
+			Puzzle p;
+			p.fen = fen;
+			const PuzzleResult r = PuzzleRunner::run(p, BudgetMode::NODES, 4000);
+			Board b;
+			b.from_fen(fen);
+			b.get_moves();
+			bool legal = false;
+			for (int i = 0; i < b._got_moves; i++)
+				if (b._moves[i] == r.chosen_move) legal = true;
+			EXPECT_TRUE(legal) << fen << " round " << round;
+			EXPECT_GE(r.iterations, 1000) << fen << " round " << round; // no stall (a share lost to claims in flight is not refunded)
+		}
+	}
+	_putenv_s("OPTI_THREADS", "");
+	_putenv_s("OPTI_SHARED", "");
+	EXPECT_FALSE(g_shared_tree);
+}
+
+// B-21: the probe scale selects which entries probe() returns. The table is
+// thread_local, so the scale must be too: a thread switching to the MCTS scale
+// must not hide the quiescence entries of another thread's table.
+TEST(TranspositionTable, ProbeScaleIsPerThread) {
+	if (!transposition_table._init) transposition_table.init();
+	transposition_table.clear();
+	const uint64_t key = 0x1234567890ABCDEFULL;
+	transposition_table.store(key, 42, 3, TT_EXACT); // quiescence scale (depth < 256)
+	std::thread other([] { tt_set_probe_scale(1); });
+	other.join();
+	const ZobristEntry* e = transposition_table.probe(key);
+	EXPECT_TRUE(e != nullptr && e->_eval == 42);
+	tt_set_probe_scale(0);
+	transposition_table.clear();
+}
+
 // Repetitions under the DAG, winning side (K+Q vs K, 8/8/8/4k3/8/8/8/K6Q w - - 0 1).
 // With game history 1.Qh2+ Kd5 2.Qh1+ Ke5, 3.Qh2+ repeats a position of the
 // game: that child is a draw for this path and must not be the move. Without the
@@ -4565,203 +4742,6 @@ TEST(Puzzle, SessionAccumulation) {
 	monte_board_buffer.reset(); monte_node_buffer.reset();
 	transposition_table.clear(); node_map.clear();
 	}
-	transposition_table.clear(); node_map.clear();
-	g_tt_node_dag = false;
-	g_search_abort.store(false, std::memory_order_release);
-}
-
-// TEMP census (remove after): which nodes stay active after a full DAG
-// reset? Histogram of _parent_count over active slots fingers the leak.
-TEST(Puzzle, TempLeakCensus) {
-	static Evaluator evaluator;
-	if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
-	if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
-	monte_board_buffer.reset(); monte_node_buffer.reset();
-	transposition_table.clear(); node_map.clear();
-	g_buffers_full_logged = false; g_tt_main_search = false; g_tt_node_dag = true;
-	g_search_abort.store(false, std::memory_order_release);
-	g_search_deadline.store((clock_t)0, std::memory_order_release);
-	Board b;
-	b.from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
-	Board* board = monte_board_buffer.get_first_free_board();
-	board->copy_data(b, false, true);
-	board->_is_active = true;
-	Node* root = monte_node_buffer.get_first_free_node();
-	root->reset(false);
-	root->_board = board;
-	root->_is_active = true;
-	root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 30000, 10);
-	// Pre-reset BFS (mirrors the reset walk's reachability, no mutation).
-	std::unordered_set<Node*> reach;
-	std::vector<int> pcpre(monte_node_buffer._length, 0);
-	std::vector<int> incoming(monte_node_buffer._length, 0);
-	{
-		std::vector<Node*> stack;
-		stack.push_back(root);
-		reach.insert(root);
-		while (!stack.empty()) {
-			Node* cur = stack.back(); stack.pop_back();
-			for (auto const& [mm, ll] : cur->_children) {
-				if (ll._node == nullptr || !ll._node->_is_active) continue;
-				int slot = (int)(ll._node - monte_node_buffer._nodes);
-				if (slot >= 0 && slot < monte_node_buffer._length) incoming[slot]++;
-				if (reach.insert(ll._node).second) stack.push_back(ll._node);
-			}
-		}
-		for (int s = 0; s < monte_node_buffer._length; s++)
-			pcpre[s] = monte_node_buffer._nodes[s]._parent_count;
-	}
-	transposition_table.clear(); node_map.clear();
-	// Cycle check (DFS colors): a back edge to a gray node = directed cycle.
-	// Refcount reset deadlocks on cycles (counts never drain) while books
-	// stay balanced — exactly the observed signature. Prints first cycle.
-	{
-		std::unordered_map<Node*, int> color; // 1=gray, 2=black
-		std::vector<Node*> stack;
-		std::unordered_map<Node*, Node*> parent_of;
-		stack.push_back(root);
-		long long backedges = 0;
-		Node* cyc_from = nullptr;
-		Node* cyc_to = nullptr;
-		while (!stack.empty() && backedges < 1) {
-			Node* cur = stack.back();
-			auto itc = color.find(cur);
-			if (itc == color.end()) {
-				color[cur] = 1;
-				for (auto const& [mm, ll] : cur->_children) {
-					if (ll._node == nullptr || !ll._node->_is_active) continue;
-					auto it2 = color.find(ll._node);
-					if (it2 == color.end()) {
-						parent_of[ll._node] = cur;
-						stack.push_back(ll._node);
-					}
-					else if (it2->second == 1) {
-						backedges++;
-						cyc_from = cur;
-						cyc_to = ll._node;
-						break;
-					}
-				}
-			}
-			else {
-				color[cur] = 2;
-				stack.pop_back();
-			}
-		}
-		cout << "  [cycles] backedges=" << backedges << endl;
-		if (cyc_from && cyc_to) {
-			string ff = (cyc_from->_board) ? cyc_from->_board->to_fen() : string("<noboard>");
-			string tf = (cyc_to->_board) ? cyc_to->_board->to_fen() : string("<noboard>");
-			cout << "  [cycle-ex] from=" << ff << endl << "    to=" << tf << endl;
-		}
-	}
-	// Replica of the count-gated walk (stranding census, no mutation).
-	{
-		cout << "  [root-children-pc]";
-		for (auto const& [mm, ll] : root->_children) {
-			if (ll._node == nullptr) { cout << " null"; continue; }
-			cout << " " << ll._node->_parent_count;
-		}
-		cout << endl;
-		std::unordered_set<Node*> seen2;
-		std::vector<Node*> work;
-		std::unordered_map<Node*, int> sim_pc;
-		for (int s = 0; s < monte_node_buffer._length; s++)
-			sim_pc[&monte_node_buffer._nodes[s]] = monte_node_buffer._nodes[s]._parent_count;
-		seen2.insert(root);
-		long long queued = 0, processed = 0;
-		for (auto const& [mm, ll] : root->_children) {
-			if (ll._node == nullptr) continue;
-			if (--sim_pc[ll._node] <= 0 && seen2.insert(ll._node).second) { work.push_back(ll._node); queued++; }
-		}
-		Node* first_stranded = nullptr;
-		while (!work.empty()) {
-			Node* nd = work.back(); work.pop_back();
-			processed++;
-			for (auto const& [mm, ll] : nd->_children) {
-				if (ll._node == nullptr) continue;
-				if (--sim_pc[ll._node] <= 0 && seen2.insert(ll._node).second) { work.push_back(ll._node); queued++; }
-				else if (sim_pc[ll._node] > 0 && first_stranded == nullptr && !reach.count(ll._node)) {
-					first_stranded = ll._node;
-				}
-			}
-		}
-		// Stranded = in reach but never queued: re-derive (pc never hit 0).
-		long long stranded = 0;
-		Node* strand_ex = nullptr;
-		for (auto* nd : reach) {
-			if (nd == root) continue;
-			if (seen2.count(nd) == 0) { stranded++; if (!strand_ex) strand_ex = nd; }
-		}
-		cout << "  [replica] queued=" << queued << " processed=" << processed
-			<< " reach=" << reach.size() << " stranded=" << stranded << endl;
-		if (strand_ex) {
-			string fen = (strand_ex->_board != nullptr) ? strand_ex->_board->to_fen() : string("<noboard>");
-			cout << "  [stranded-ex] pc=" << strand_ex->_parent_count << " fen=" << fen << endl;
-			// Owner map (single pass) + walk the owner chain to prove cycle.
-			std::vector<int> owner_of(monte_node_buffer._length, -1);
-			for (int j = 0; j < monte_node_buffer._length; j++) {
-				Node* cand = &monte_node_buffer._nodes[j];
-				if (!cand->_is_active || cand->_children.empty()) continue;
-				for (auto const& [mm, ll] : cand->_children) {
-					if (ll._node == nullptr || !ll._node->_is_active) continue;
-					int slot = (int)(ll._node - monte_node_buffer._nodes);
-					if (slot >= 0 && slot < monte_node_buffer._length && owner_of[slot] == -1)
-						owner_of[slot] = j;
-				}
-			}
-			std::unordered_set<int> chain_seen;
-			int cur = (int)(strand_ex - monte_node_buffer._nodes);
-			int steps = 0;
-			for (; steps < 1000; steps++) {
-				if (cur < 0 || chain_seen.count(cur)) break;
-				chain_seen.insert(cur);
-				cur = owner_of[cur];
-			}
-			Node* endn = (cur >= 0 && cur < monte_node_buffer._length) ? &monte_node_buffer._nodes[cur] : nullptr;
-			string ef = (endn && endn->_board) ? endn->_board->to_fen() : string("<none>");
-			cout << "  [chain] steps=" << steps << " cycle=" << (cur >= 0 && chain_seen.count(cur) ? 1 : 0)
-				<< " endslot=" << cur << " endpc=" << (endn ? endn->_parent_count : -999)
-				<< " fen=" << ef << endl;
-		}
-	}
-	// TOTAL live incoming edges were ++'d without an edge. Prints first 5.
-	{
-		std::vector<int> total_in(monte_node_buffer._length, 0);
-		for (int j = 0; j < monte_node_buffer._length; j++) {
-			Node* cand = &monte_node_buffer._nodes[j];
-			if (!cand->_is_active || cand->_children.empty()) continue;
-			for (auto const& [mm, ll] : cand->_children) {
-				if (ll._node == nullptr || !ll._node->_is_active) continue;
-				int slot = (int)(ll._node - monte_node_buffer._nodes);
-				if (slot >= 0 && slot < monte_node_buffer._length) total_in[slot]++;
-			}
-		}
-		int over = 0;
-		for (int s = 0; s < monte_node_buffer._length && over < 5; s++) {
-			Node* nd = &monte_node_buffer._nodes[s];
-			if (!nd->_is_active || !reach.count(nd)) continue;
-			if (nd->_parent_count > total_in[s]) {
-				string fen = (nd->_board != nullptr) ? nd->_board->to_fen() : string("<noboard>");
-				cout << "  [overcount] slot=" << s << " pc=" << nd->_parent_count
-					<< " incoming=" << total_in[s] << " fen=" << fen << endl;
-				over++;
-			}
-		}
-		cout << "  [overcount-total] over=" << over << endl;
-	}
-	root->reset();
-	long long active = 0, pc0 = 0, pc1 = 0, pc2 = 0, pc3p = 0;
-	for (int i = 0; i < monte_node_buffer._length; i++) {
-		Node* nd = &monte_node_buffer._nodes[i];
-		if (!nd->_is_active) continue;
-		active++;
-		int pc = nd->_parent_count;
-		if (pc <= 0) pc0++; else if (pc == 1) pc1++; else if (pc == 2) pc2++; else pc3p++;
-	}
-	cout << "  [census-post] active=" << active << " pc0=" << pc0 << " pc1=" << pc1
-		<< " pc2=" << pc2 << " pc3+=" << pc3p << endl;
-	recycle_detached_node(root);
 	transposition_table.clear(); node_map.clear();
 	g_tt_node_dag = false;
 	g_search_abort.store(false, std::memory_order_release);
