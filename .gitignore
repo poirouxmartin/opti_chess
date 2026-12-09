@@ -20,4 +20,6 @@ tests/.cache/
 bench_lichess5000.csv
 /build/bench_bin/
 /build/harness/
+/build/gui_audit/
+.playwright-mcp/
 opti_chess_debug.log
