@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Strength match: opti_chess_cli (UCI) against a strength-limited Stockfish.
+
+Every opening is played twice, once with each colour. Clocks are kept by the
+script (wall time around each `go`), a side whose clock goes negative loses on
+time. Draws are claimed by python-chess rules (threefold, fifty moves,
+insufficient material); games longer than --max-plies are scored as draws.
+
+Example (from the repo root):
+  python scripts/strength_match.py --engine opti_chess/build/windows-release/Release/opti_chess_cli.exe \
+      --stockfish C:/path/stockfish.exe --sf-elo 1800 --tc 10+0.1 --rounds 4 --concurrency 8 \
+      --pgn C:/tmp/match.pgn
+
+Requires python-chess (pip install chess).
+"""
+import argparse
+import concurrent.futures
+import math
+import threading
+import time
+
+import chess
+import chess.engine
+import chess.pgn
+
+# Short, common opening lines (SAN). Played with both colours.
+OPENINGS = [
+    "e4 e5 Nf3 Nc6 Bb5 a6",
+    "e4 e5 Nf3 Nc6 Bc4 Bc5",
+    "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6",
+    "e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6",
+    "e4 e6 d4 d5 Nc3 Bb4",
+    "e4 e6 d4 d5 Nd2 Nf6",
+    "e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5",
+    "e4 d5 exd5 Qxd5 Nc3 Qa5",
+    "e4 Nf6 e5 Nd5 d4 d6",
+    "e4 d6 d4 Nf6 Nc3 g6",
+    "d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7",
+    "d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4",
+    "d4 Nf6 c4 e6 Nc3 Bb4",
+    "d4 Nf6 c4 g6 Nc3 Bg7 e4 d6",
+    "d4 Nf6 c4 e6 Nf3 b6",
+    "d4 Nf6 c4 c5 d5 b5",
+    "d4 f5 g3 Nf6 Bg2 g6",
+    "c4 e5 Nc3 Nf6 Nf3 Nc6",
+    "c4 c5 Nc3 Nc6 g3 g6",
+    "Nf3 d5 g3 Nf6 Bg2 c6",
+    "e4 e5 Nf3 Nf6 Nxe5 d6",
+    "e4 e5 f4 exf4 Nf3 g5",
+    "d4 d5 Bf4 Nf6 e3 c5",
+    "e4 c5 c3 Nf6 e5 Nd5",
+    "e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6",
+]
+
+
+def opening_board(line):
+    board = chess.Board()
+    for san in line.split():
+        board.push_san(san)
+    return board
+
+
+def parse_tc(tc):
+    base, _, inc = tc.partition("+")
+    return float(base), float(inc or 0)
+
+
+def play_game(args, opening_idx, opti_white, game_no, results_lock):
+    board = opening_board(OPENINGS[opening_idx])
+    base, inc = parse_tc(args.tc) if args.tc else (0.0, 0.0)
+    clocks = {chess.WHITE: base, chess.BLACK: base}
+    opti = chess.engine.SimpleEngine.popen_uci(args.engine)
+    sf = chess.engine.SimpleEngine.popen_uci(args.stockfish)
+    try:
+        sf.configure({"Threads": 1, "Hash": 16, "UCI_LimitStrength": True, "UCI_Elo": args.sf_elo})
+        opti_color = chess.WHITE if opti_white else chess.BLACK
+        result, reason = None, None
+        while True:
+            if board.is_game_over(claim_draw=True):
+                result = board.result(claim_draw=True)
+                reason = board.outcome(claim_draw=True).termination.name.lower()
+                break
+            if board.ply() >= args.max_plies:
+                result, reason = "1/2-1/2", "max_plies"
+                break
+            side = board.turn
+            engine = opti if side == opti_color else sf
+            if args.tc:
+                limit = chess.engine.Limit(white_clock=clocks[chess.WHITE], black_clock=clocks[chess.BLACK],
+                                           white_inc=inc, black_inc=inc)
+            else:
+                limit = chess.engine.Limit(time=args.movetime / 1000.0)
+            t0 = time.perf_counter()
+            played = engine.play(board, limit, game=game_no)
+            elapsed = time.perf_counter() - t0
+            if args.tc:
+                clocks[side] -= elapsed
+                if clocks[side] < 0:
+                    result = "0-1" if side == chess.WHITE else "1-0"
+                    reason = "time_forfeit"
+                    break
+                clocks[side] += inc
+            if played.move is None or played.move not in board.legal_moves:
+                result = "0-1" if side == chess.WHITE else "1-0"
+                reason = "illegal_move"
+                break
+            board.push(played.move)
+    finally:
+        opti.quit()
+        sf.quit()
+
+    game = chess.pgn.Game.from_board(board)
+    game.headers["Event"] = "strength_match"
+    game.headers["Round"] = str(game_no)
+    game.headers["White"] = "OptiChess" if opti_white else f"Stockfish{args.sf_elo}"
+    game.headers["Black"] = f"Stockfish{args.sf_elo}" if opti_white else "OptiChess"
+    game.headers["Result"] = result
+    game.headers["Termination"] = reason
+    game.headers["TimeControl"] = args.tc or f"movetime {args.movetime}ms"
+    score = {"1-0": 1.0, "0-1": 0.0, "1/2-1/2": 0.5}[result]
+    if not opti_white:
+        score = 1.0 - score
+    with results_lock:
+        print(f"game {game_no:3d} opening {opening_idx:2d} opti={'W' if opti_white else 'B'} "
+              f"{result:7s} {reason:22s} plies={board.ply()} opti_score={score}", flush=True)
+    return score, reason, str(game)
+
+
+def elo(score):
+    score = min(max(score, 1e-3), 1 - 1e-3)
+    return -400.0 * math.log10(1.0 / score - 1.0)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--engine", required=True, help="opti_chess_cli.exe (run with the 'uci' argument)")
+    p.add_argument("--stockfish", required=True)
+    p.add_argument("--sf-elo", type=int, default=1800)
+    p.add_argument("--tc", default="10+0.1", help="base+inc in seconds; empty string to use --movetime")
+    p.add_argument("--movetime", type=int, default=300, help="ms per move when --tc is empty")
+    p.add_argument("--rounds", type=int, default=1, help="passes over the opening list (2 games per opening each)")
+    p.add_argument("--openings", type=int, default=len(OPENINGS), help="use the first N openings")
+    p.add_argument("--concurrency", type=int, default=4)
+    p.add_argument("--max-plies", type=int, default=400)
+    p.add_argument("--pgn", help="write all games to this PGN file")
+    args = p.parse_args()
+    args.engine = [args.engine, "uci"]
+
+    jobs = []
+    game_no = 0
+    for _ in range(args.rounds):
+        for i in range(min(args.openings, len(OPENINGS))):
+            for opti_white in (True, False):
+                game_no += 1
+                jobs.append((i, opti_white, game_no))
+
+    lock = threading.Lock()
+    t0 = time.time()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+        futures = [pool.submit(play_game, args, i, w, n, lock) for i, w, n in jobs]
+        outcomes = [f.result() for f in futures]
+
+    scores = [s for s, _, _ in outcomes]
+    n = len(scores)
+    wins = sum(1 for s in scores if s == 1.0)
+    draws = sum(1 for s in scores if s == 0.5)
+    losses = n - wins - draws
+    mean = sum(scores) / n
+    var = sum((s - mean) ** 2 for s in scores) / max(1, n - 1)
+    se = math.sqrt(var / n)
+    reasons = {}
+    for _, r, _ in outcomes:
+        reasons[r] = reasons.get(r, 0) + 1
+    print(f"\nOptiChess vs Stockfish UCI_Elo {args.sf_elo}, tc {args.tc or str(args.movetime) + 'ms/move'}, "
+          f"{n} games in {time.time() - t0:.0f} s")
+    print(f"+{wins} ={draws} -{losses}  score {sum(scores):.1f}/{n} = {100 * mean:.1f}%")
+    print(f"Elo vs SF{args.sf_elo}: {elo(mean):+.0f} (95% CI {elo(mean - 1.96 * se):+.0f} .. {elo(mean + 1.96 * se):+.0f})")
+    print("terminations: " + ", ".join(f"{k}={v}" for k, v in sorted(reasons.items())))
+    if args.pgn:
+        with open(args.pgn, "w", encoding="utf-8") as f:
+            for _, _, g in outcomes:
+                f.write(g + "\n\n")
+
+
+if __name__ == "__main__":
+    main()
