@@ -2726,12 +2726,12 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 		beta_margin = max(0, stand_pat - new_stand_pat);
 	}
 
-	// If the branch is truly hopeless, a stand pat may still be acceptable
-	double total_beta = in_check ? (double)beta + 500 : (double)beta + beta_margin;
+	const double total_beta = (double)beta + beta_margin;
 
 	// FIXME: is it right to carry the beta margin down the whole depth?
 
-	if (stand_pat >= total_beta) {
+	// No stand pat in check (B-15): the evasions decide the value
+	if (!in_check && stand_pat >= total_beta) {
 		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_BETA); // #5: store actual score, not beta
 		_time_spent += clock() - begin_monte_time;
 		QCOUNT(beta1);
@@ -2827,8 +2827,8 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 			// balanced push/pop through PathScope below.
 			PositionHistory& branch_history = *path_history;
 
-			// Delta pruning
-			if (!move.is_checkmate()) {
+			// Delta pruning (never on evasions: in check there is no stand pat to prune against)
+			if (!move.is_checkmate() && !in_check) {
 
 			constexpr int delta = 500;
 

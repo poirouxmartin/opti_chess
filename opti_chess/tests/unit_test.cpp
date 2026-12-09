@@ -2058,6 +2058,46 @@ TEST(Debug, FegatelloStatics) {
     }
 }
 
+// B-15: a side in check has no stand pat. White is a queen and two rooks up but
+// in check from Ne2, which forks Kg1 and Qc3: both king moves lose the queen.
+// With beta 600 below the static eval, the old in-check cutoff (stand pat >=
+// beta + 500) failed high without looking at a single evasion.
+TEST(Quiescence, NoStandPatCutoffInCheck) {
+    // Pawn on g6, not g7: the king has g7, so Rb8+ after ...Nxc3 is not a back-rank mate
+    const char* fen = "7k/7p/6p1/8/8/2Q5/4nPPP/RR4K1 w - - 0 1";
+    const int static_eval = eval_position(fen);
+    ASSERT_GT(static_eval, 1000);
+
+    transposition_table.clear();
+    Board b;
+    b.from_fen(fen);
+    BoardBuffer board_buf(500 * 1024 * 1024);
+    board_buf.init(500000, false);
+    monte_node_buffer.init(500000, false);
+    monte_board_buffer.init(500000, false);
+
+    const int beta = static_eval - 600;
+    Node n(&b);
+    Evaluator ev;
+    const int v = n.quiescence(&board_buf, &ev, 4, 0.00001, 5.0, beta - 1, beta, nullptr, true, 0, nullptr);
+    EXPECT_LT(v, beta) << "static " << static_eval << ": the evasions all lose the queen";
+
+    board_buf.remove();
+    monte_node_buffer.remove();
+    monte_board_buffer.remove();
+}
+
+// 4.4 (docs/ENGINE-FIX-0812.md): the GUI move budget counts the increment
+TEST(TimeManagement, GuiBudgetUsesIncrement) {
+    // 3 min + 2 s, 2 %: 3.6 s + 1.5 s
+    EXPECT_EQ(time_to_play_move(180000, 2000, 0.02f), 5100);
+    EXPECT_EQ(time_to_play_move(180000, 0, 0.02f), 3600);
+    // 2 s left, 2 s increment: 0.2 s + 1.5 s, capped at half the clock
+    EXPECT_DOUBLE_EQ(max_time_for_move(2000, 2000), 1000.0);
+    // No increment: a tenth of the clock, as before
+    EXPECT_DOUBLE_EQ(max_time_for_move(60000, 0), 6000.0);
+}
+
 TEST(EvalSign, WhiteClearlyWinning) {
     int v = eval_position("r1b1kb1r/pppppppp/2n2n2/8/3Q4/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1");
     EXPECT_GT(v, 300) << "White should be clearly winning (extra queen)";
