@@ -149,6 +149,22 @@ TEST(Uci, SearchSeesGameRepetition) {
     EXPECT_LT(abs(r.searched_eval_cp), 100);
 }
 
+// 4.6 (docs/ENGINE-FIX-0812.md): the budget must fit in the clock and follow movestogo
+TEST(Uci, GoBudgetFitsTheClock) {
+    // 1 s left, 3 s increment: winc/2 alone was 1.5 s, a loss on time
+    UciBudget u = uci_go_budget(toks({"go", "wtime", "1000", "winc", "3000"}), true);
+    EXPECT_EQ(u.mode, BudgetMode::TIME);
+    EXPECT_LE(u.budget, 0.475 + 1e-9);
+
+    // 30 ms left: the 50 ms floor overran the clock
+    u = uci_go_budget(toks({"go", "btime", "30"}), false);
+    EXPECT_LT(u.budget, 0.03);
+
+    // 10 s for the last 5 moves of the control: 10 / (5 + 2), not 10 / 30
+    u = uci_go_budget(toks({"go", "wtime", "10000", "movestogo", "5"}), true);
+    EXPECT_NEAR(u.budget, 10.0 / 7.0, 1e-9);
+}
+
 TEST(Uci, GoBudgetPrecedence) {
     UciBudget u = uci_go_budget(toks({"go", "nodes", "500", "movetime", "100"}), true);
     EXPECT_EQ(u.mode, BudgetMode::NODES);

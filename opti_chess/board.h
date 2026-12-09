@@ -1118,8 +1118,11 @@ public:
 // Returns whether two positions (in FEN form) are the same
 bool equal_fen(const string&, const string&);
 
-// Returns the time the AI should spend on the next move (in ms), given a factor k and the times left
-int time_to_play_move(int t1, int t2, float k = 0.05f);
+// Returns the time the AI should spend on the next move (in ms), given a factor k, its clock and increment
+int time_to_play_move(int my_time, int my_increment, float k = 0.05f);
+
+// Upper bound (ms) on the time spent on one move, given the clock and increment
+double max_time_for_move(int my_time, int my_increment);
 
 // std::map<string, int> _positions_history = {
 //     { "A", 1 },

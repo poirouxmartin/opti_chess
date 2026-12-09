@@ -1,4 +1,5 @@
 #include "uci.h"
+#include <algorithm>
 #include <cstdlib>
 
 using namespace std;
@@ -66,7 +67,7 @@ string uci_apply_position(const vector<string>& tok, const string& cur, vector<s
 }
 
 UciBudget uci_go_budget(const vector<string>& tok, bool white) {
-    long long nodes = 0, movetime = 0, depth = 0, wtime = 0, btime = 0, winc = 0, binc = 0;
+    long long nodes = 0, movetime = 0, depth = 0, wtime = 0, btime = 0, winc = 0, binc = 0, movestogo = 0;
     bool infinite = false;
     for (size_t i = 1; i < tok.size(); i++) {
         if (tok[i] == "infinite") { infinite = true; continue; }
@@ -82,6 +83,7 @@ UciBudget uci_go_budget(const vector<string>& tok, bool white) {
             else if (key == "btime") btime = v;
             else if (key == "winc") winc = v;
             else if (key == "binc") binc = v;
+            else if (key == "movestogo") movestogo = v;
         }
         i++;
     }
@@ -97,9 +99,15 @@ UciBudget uci_go_budget(const vector<string>& tok, bool white) {
         ub.budget = movetime / 1000.0;
     } else if (mytime > 0) {
         ub.mode = BudgetMode::TIME;
-        ub.budget = (mytime / 30.0 + myinc / 2.0) / 1000.0;
+        // Spread the clock over the moves left before the next control (2 spare), at most 30
+        const double moves_left = movestogo > 0 ? min(30.0, movestogo + 2.0) : 30.0;
+        ub.budget = (mytime / moves_left + myinc / 2.0) / 1000.0;
         if (ub.budget < 0.05) ub.budget = 0.05;
         if (ub.budget > 10.0) ub.budget = 10.0;
+        // Never more than half of the clock left after the GUI lag margin: with a short
+        // clock, winc/2 or the 50 ms floor alone could exceed it (loss on time)
+        constexpr double lag_ms = 50.0;
+        ub.budget = min(ub.budget, max(0.01, (mytime - lag_ms) / 2.0 / 1000.0));
     } else if (infinite) {
         ub.budget = 20000.0;
     } else if (depth > 0) {

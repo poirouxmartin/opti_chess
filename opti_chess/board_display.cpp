@@ -218,15 +218,22 @@ int Board::is_eval_mate(const int e) const
 		return 0;
 }
 
-int time_to_play_move(const int t1, int /*t2*/, const float k) {
-	return static_cast<int>(t1 * k);
+// Base thinking time (ms): a share of the clock plus most of the increment, which
+// comes back after the move. Capped later by max_time_for_move.
+int time_to_play_move(const int my_time, const int my_increment, const float k) {
+	return static_cast<int>(my_time * k + 0.75f * my_increment);
 
 	// Still to improve:
 	// Take the opponent's time into account
 	// account for the number of moves left in the game, or an approximation -> spend longer when mating or nearly lost
 	// account for evaluation swings, or rising moves
-	// increments are still unhandled
 	// a minimum node count before moving?
+}
+
+// Hard cap (ms) for one move: a tenth of the clock plus the usable increment,
+// never more than half of the clock
+double max_time_for_move(const int my_time, const int my_increment) {
+	return min(0.1 * my_time + 0.75 * my_increment, 0.5 * my_time);
 }
 
 bool Board::click_m_move(const Move m, const bool orientation) const

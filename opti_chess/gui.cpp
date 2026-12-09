@@ -2597,6 +2597,10 @@ void GUI::update_grogros_zero_name() {
 }
 
 // Plays the GrogrosZero move or not, depending on the time left
+// Search speed assumed when turning a time budget into iterations: about 2500
+// iterations/s measured on 2026-12-08 (docs/ENGINE-FIX-0812.md 2), was 5000
+static constexpr double gui_assumed_ips = 2500.0;
+
 void GUI::play_grogros_zero_move(float time_proportion_per_move) {
 
 	if (!_board || !_root_exploration_node) {
@@ -2660,12 +2664,12 @@ void GUI::play_grogros_zero_move(float time_proportion_per_move) {
 			evals_agree = (best_c == most_c);
 		}
 		// Mirrors the full decision below (same time_to_play_move, adv,
-		// supposed_ips blend with average_nps=5000 / consistent_factor=0.35).
+		// supposed_ips blend with gui_assumed_ips / consistent_factor=0.35).
 		double snap_max_move_time = _board->_player
-			? time_to_play_move(_time_white, _time_black, time_proportion_per_move)
-			: time_to_play_move(_time_black, _time_white, time_proportion_per_move);
+			? time_to_play_move(_time_white, _time_increment_white, time_proportion_per_move)
+			: time_to_play_move(_time_black, _time_increment_black, time_proportion_per_move);
 		snap_max_move_time *= 1.0f + _board->_adv;
-		const double snap_ips = 5000.0 + ((double)_tree_snapshot.ips - 5000.0) * 0.35;
+		const double snap_ips = gui_assumed_ips + ((double)_tree_snapshot.ips - gui_assumed_ips) * 0.35;
 		// Disagreement waits, but not forever: past 3x the base budget the
 		// full decision runs anyway (it lost on time with a mate in one).
 		if (!evals_agree && (double)_tree_snapshot.iterations < 3.0 * snap_ips * snap_max_move_time / 1000.0)
@@ -2736,7 +2740,7 @@ void GUI::play_grogros_zero_move(float time_proportion_per_move) {
 
 	// Ideal time to spend on this move
 	//int max_move_time = _board->_player ? time_to_play_move(_time_white, _time_black, time_proportion_per_move * (1.0f - best_move_percentage)) : time_to_play_move(_time_black, _time_white, time_proportion_per_move * (1.0f - best_move_percentage));
-	double max_move_time = _board->_player ? time_to_play_move(_time_white, _time_black, time_proportion_per_move) : time_to_play_move(_time_black, _time_white, time_proportion_per_move);
+	double max_move_time = _board->_player ? time_to_play_move(_time_white, _time_increment_white, time_proportion_per_move) : time_to_play_move(_time_black, _time_increment_black, time_proportion_per_move);
 
 	//cout << "best move percentage : " << best_move_percentage << " | max move time : " << max_move_time << " | supposed speed : " << grogros_nps << " | nodes : " << _root_exploration_node->_nodes << " | time spent : " << _root_exploration_node->_time_spent << endl;	
 
@@ -2808,15 +2812,15 @@ void GUI::play_grogros_zero_move(float time_proportion_per_move) {
 		max_move_time = DBL_MAX;
 	}
 
-	// Never spend more than a tenth of the remaining clock on one move (the
-	// wait factor is unbounded when the best and most explored moves differ)
-	max_move_time = min(max_move_time, 0.1 * (double)(_board->_player ? _time_white : _time_black));
+	// Never spend more than a tenth of the remaining clock (plus the increment) on
+	// one move (the wait factor is unbounded when the best and most explored moves differ)
+	max_move_time = min(max_move_time, _board->_player ? max_time_for_move(_time_white, _time_increment_white) : max_time_for_move(_time_black, _time_increment_black));
 
 	// Assumed number of iterations per second
 	//constexpr int supposed_ips = 1000;
 	//const int supposed_ips = max(750, _root_exploration_node->get_ips());
 
-	constexpr int average_nps = 5000; // For a semi-complex position
+	constexpr int average_nps = static_cast<int>(gui_assumed_ips);
 	constexpr float consistent_factor = 0.35f; // The larger this factor, the more constant the time used, whatever the complexity of the position
 
 	const int actual_ips = _root_exploration_node->get_ips();
