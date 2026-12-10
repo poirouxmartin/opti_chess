@@ -138,6 +138,11 @@ struct PuzzleResult {
 // once with `capacity` slots, then emptied), DAG node map and TT cleared.
 void reset_search_state(int capacity = 500000);
 
+// Transposition DAG in PuzzleRunner::run (default on: puzzles, bench, tests).
+// The UCI front end turns it off: tree mode scored about +75 Elo against
+// Stockfish 1800 at 10+0.1 (docs/ENGINE-AUDIT-1012.md). OPTI_NO_DAG=1 forces it off.
+extern bool g_runner_use_dag;
+
 class PuzzleRunner {
 public:
     static PuzzleResult run(const Puzzle& p, BudgetMode mode, double budget,

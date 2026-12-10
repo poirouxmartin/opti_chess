@@ -205,6 +205,8 @@ static int cmd_bench(int argc, char** argv) {
 }
 
 static void cmd_go(const vector<string>& tok, const string& fen, const RepetitionHistory& hist) {
+    // Tree mode for games unless OPTI_DAG=1 (see g_runner_use_dag in puzzle.h)
+    g_runner_use_dag = getenv("OPTI_DAG") != nullptr;
     Board b;
     b.from_fen(fen);
     bool white = b._player;

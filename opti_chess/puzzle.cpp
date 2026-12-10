@@ -205,6 +205,8 @@ static void ensure_pool(int n_workers) {
     g_pool_threads = n_workers;
 }
 
+bool g_runner_use_dag = true;
+
 PuzzleResult PuzzleRunner::run(const Puzzle& p, BudgetMode mode, double budget,
     Evaluator* evaluator, int quiescence_depth,
     double alpha, double beta, double gamma) {
@@ -272,7 +274,7 @@ PuzzleResult PuzzleRunner::run(const Puzzle& p, BudgetMode mode, double budget,
     reset_search_state();
 
     const bool prev_dag = g_tt_node_dag;
-    g_tt_node_dag = true;
+    g_tt_node_dag = g_runner_use_dag && getenv("OPTI_NO_DAG") == nullptr;
 
     // Phase 6 parallel path (OPTI_THREADS=N, default 1 = legacy path below).
     // N-1 workers (_beginthreadex, 16MB stacks) + main thread as share 0.

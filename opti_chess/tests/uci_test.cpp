@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include "board.h"
 #include "puzzle.h"
+#include "exploration.h"
 #include "uci.h"
 #include <set>
 #include <sstream>
@@ -212,4 +213,21 @@ TEST(Uci, ScoreCpAndMate) {
     Board bl;
     bl.from_fen("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 4 4");
     EXPECT_EQ(uci_score(bl, 48), "cp -48");
+}
+
+// The UCI front end searches in tree mode: no node is published in the DAG node map
+TEST(Uci, RunnerTreeModeKeepsNodeMapEmpty) {
+    Puzzle p;
+    p.fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+    p.category = PuzzleCategory::TACTIC;
+    const bool prev = g_runner_use_dag;
+    g_runner_use_dag = true;
+    PuzzleRunner::run(p, BudgetMode::NODES, 300.0);
+    const size_t dag_nodes = node_map.size();
+    g_runner_use_dag = false;
+    PuzzleRunner::run(p, BudgetMode::NODES, 300.0);
+    const size_t tree_nodes = node_map.size();
+    g_runner_use_dag = prev;
+    EXPECT_GT(dag_nodes, 0u);
+    EXPECT_EQ(tree_nodes, 0u);
 }
