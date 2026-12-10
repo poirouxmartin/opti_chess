@@ -19,7 +19,7 @@
 // Scratch boards reused by the king/queen safety terms: a Board is 648 bytes with
 // default member initialisers, too costly to construct on every evaluation.
 static Board& eval_scratch_board(int slot) {
-	thread_local Board boards[2];
+	thread_local Board boards[3];
 	return boards[slot];
 }
 
@@ -910,8 +910,8 @@ int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap
 	b._player = color;
 	get_side_moves(b, ctx);
 
-	// Save the move count before the loop (make_move sets _got_moves = -1)
 	const uint8_t num_moves = b._got_moves;
+	Board& t = eval_scratch_board(2);
 
 	for (uint8_t i = 0; i < num_moves; i++) {
 		
@@ -930,86 +930,53 @@ int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap
 		// If the destination is uncontrolled by White, or controlled only by the white king plus at least one black piece
 		// FIXME: not great
 		//if (controls_enemy == 0 || (controls_enemy == 1 && controls_ally > 1 && abs(king_pos.i - i2) <= 1 && abs(king_pos.j - j2) <= 1)) {
-		if (true) {
-			// Save minimal state needed for in_check() test and loop continuation
-			uint8_t saved_array[8][8];
-			memcpy(saved_array, b._array, sizeof(saved_array));
-			const bool saved_player = b._player;
-			const Pos saved_wk = b._white_king_pos;
-			const Pos saved_bk = b._black_king_pos;
-			const CastlingRights saved_castling = b._castling_rights;
-			const int saved_ep = b._en_passant_col;
-			const int saved_half = b._half_moves_count;
-			const int saved_moves_count = b._moves_count;
-			uint64_t saved_bitboards[sizeof(b._bitboards) / sizeof(uint64_t)];
-			memcpy(saved_bitboards, b._bitboards, sizeof(saved_bitboards));
-			uint64_t saved_occupancies[sizeof(b._occupancies) / sizeof(uint64_t)];
-			memcpy(saved_occupancies, b._occupancies, sizeof(saved_occupancies));
-
-		// Play the move and see whether it gives check
-		b.make_move(move);
+		// Play the move on a scratch board: b keeps the position and its move list
+		t.minimal_copy_data(b);
+		t.make_move(move);
 
 		// TODO: replace with "does the move attack the king"?
-		if (b.in_check()) {
+		if (t.in_check()) {
 			checks_count++;
-				// Check path (rare): restore state, then use full copy for get_moves
-				memcpy(b._array, saved_array, sizeof(saved_array));
-				b._player = saved_player;
-				b._white_king_pos = saved_wk;
-				b._black_king_pos = saved_bk;
-				b._castling_rights = saved_castling;
-				b._en_passant_col = static_cast<int_fast8_t>(saved_ep);
-				b._half_moves_count = static_cast<uint8_t>(saved_half);
-				b._moves_count = saved_moves_count;
-				memcpy(b._bitboards, saved_bitboards, sizeof(saved_bitboards));
-				memcpy(b._occupancies, saved_occupancies, sizeof(saved_occupancies));
-				b._got_moves = num_moves;
+			t.get_moves();
 
-				Board b_check(b);
-				b_check.make_move(move);
-				b_check.get_moves();
+			// Number of escape squares for the king
+			int king_escapes = 0;
 
-				// Number of escape squares for the king
-				int king_escapes = 0;
+			// Number of pieces able to block the check
+			int piece_blocks = 0;
 
-				// Number of pieces able to block the check
-				int piece_blocks = 0;
+			// Is the check safe?
+			bool is_safe_check = true;
 
-				// Is the check safe?
-				bool is_safe_check = true;
-
-				for (uint8_t j = 0; j < b_check._got_moves; j++) {
-					// Any capture available to the opponent makes the check unsafe (should this be restricted to the checking piece?) 
-					// FIXME: bof
-					uint8_t eaten_piece = b_check._array[b_check._moves[j].end_row][b_check._moves[j].end_col];
-					if (eaten_piece != none) {
-						is_safe_check = false;
-						break;
-					}
-
-					// Piece able to prevent the check
-					uint8_t piece = b_check._array[b_check._moves[j].start_row][b_check._moves[j].start_col];
-
-					// Escape square for the king
-					if (piece == (color ? b_king : w_king)) {
-						king_escapes++;
-					}
-					else {
-						piece_blocks++;
-					}
+			for (uint8_t j = 0; j < t._got_moves; j++) {
+				// Any capture available to the opponent makes the check unsafe (should this be restricted to the checking piece?)
+				// FIXME: bof
+				uint8_t eaten_piece = t._array[t._moves[j].end_row][t._moves[j].end_col];
+				if (eaten_piece != none) {
+					is_safe_check = false;
+					break;
 				}
 
-				// Value of the division
-				float division = inital_division + king_escapes * king_escape_division_add + piece_blocks * piece_block_division_add;
+				// Piece able to prevent the check
+				uint8_t piece = t._array[t._moves[j].start_row][t._moves[j].start_col];
 
-				// Value of the multiplication
-				float multiplier = (king_escapes == 0 && piece_blocks == 0) ? no_escape_multiplier : 1.0f;
+				// Escape square for the king
+				if (piece == (color ? b_king : w_king)) {
+					king_escapes++;
+				}
+				else {
+					piece_blocks++;
+				}
+			}
 
-				//cout << "is safe check: " << is_safe_check;
+			// Value of the division
+			float division = inital_division + king_escapes * king_escape_division_add + piece_blocks * piece_block_division_add;
+
+			// Value of the multiplication
+			float multiplier = (king_escapes == 0 && piece_blocks == 0) ? no_escape_multiplier : 1.0f;
 
 			if (is_safe_check) {
 				// Add the safe check value
-				//cout << "color: " << color << ", king_escapes : " << king_escapes << ", piece_blocks : " << piece_blocks << ", division : " << division << ", value : " << initial_safe_check_value / division << endl;
 				const int v = static_cast<int>(max(multiplier * initial_safe_check_value / division, (float)initial_unsafe_check_value)); // A safe check always beats an unsafe one
 				safe_checks_value += v;
 				safe_count++;
@@ -1020,25 +987,9 @@ int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap
 			}
 			else {
 				// Add the unsafe check value
-				//cout << "color: " << color << "value : " << initial_unsafe_check_value << endl;
 				unsafe_checks_value += initial_unsafe_check_value;
 				unsafe_count++;
 			}
-
-			}
-
-			// Restore b for the next iteration
-			memcpy(b._array, saved_array, sizeof(saved_array));
-			b._player = saved_player;
-			b._white_king_pos = saved_wk;
-			b._black_king_pos = saved_bk;
-			b._castling_rights = saved_castling;
-			b._en_passant_col = static_cast<int_fast8_t>(saved_ep);
-			b._half_moves_count = static_cast<uint8_t>(saved_half);
-			b._moves_count = saved_moves_count;
-			memcpy(b._bitboards, saved_bitboards, sizeof(saved_bitboards));
-			memcpy(b._occupancies, saved_occupancies, sizeof(saved_occupancies));
-			b._got_moves = num_moves;
 		}
 	}
 
