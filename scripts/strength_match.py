@@ -65,8 +65,8 @@ def parse_tc(tc):
     return float(base), float(inc or 0)
 
 
-def play_game(args, opening_idx, opti_white, game_no, results_lock):
-    board = opening_board(OPENINGS[opening_idx])
+def play_game(args, start, opening_idx, opti_white, game_no, results_lock):
+    board = start.copy()
     base, inc = parse_tc(args.tc) if args.tc else (0.0, 0.0)
     clocks = {chess.WHITE: base, chess.BLACK: base}
     opti = chess.engine.SimpleEngine.popen_uci(args.engine)
@@ -109,7 +109,7 @@ def play_game(args, opening_idx, opti_white, game_no, results_lock):
         opti.quit()
         sf.quit()
 
-    game = chess.pgn.Game.from_board(board)
+    game = chess.pgn.Game.from_board(board)  # sets the FEN header for non-standard starts
     game.headers["Event"] = "strength_match"
     game.headers["Round"] = str(game_no)
     game.headers["White"] = "OptiChess" if opti_white else f"Stockfish{args.sf_elo}"
@@ -140,16 +140,24 @@ def main():
     p.add_argument("--movetime", type=int, default=300, help="ms per move when --tc is empty")
     p.add_argument("--rounds", type=int, default=1, help="passes over the opening list (2 games per opening each)")
     p.add_argument("--openings", type=int, default=len(OPENINGS), help="use the first N openings")
+    p.add_argument("--fens", help="start positions file (one FEN per line, text after ';' ignored) "
+                                  "instead of the opening list")
     p.add_argument("--concurrency", type=int, default=4)
     p.add_argument("--max-plies", type=int, default=400)
     p.add_argument("--pgn", help="write all games to this PGN file")
     args = p.parse_args()
     args.engine = [args.engine, "uci"]
 
+    if args.fens:
+        with open(args.fens, encoding="utf-8") as f:
+            starts = [chess.Board(line.split(";")[0].strip()) for line in f if line.strip()]
+    else:
+        starts = [opening_board(o) for o in OPENINGS[:args.openings]]
+
     jobs = []
     game_no = 0
     for _ in range(args.rounds):
-        for i in range(min(args.openings, len(OPENINGS))):
+        for i in range(len(starts)):
             for opti_white in (True, False):
                 game_no += 1
                 jobs.append((i, opti_white, game_no))
@@ -157,7 +165,7 @@ def main():
     lock = threading.Lock()
     t0 = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-        futures = [pool.submit(play_game, args, i, w, n, lock) for i, w, n in jobs]
+        futures = [pool.submit(play_game, args, starts[i], i, w, n, lock) for i, w, n in jobs]
         outcomes = [f.result() for f in futures]
 
     scores = [s for s, _, _ in outcomes]
