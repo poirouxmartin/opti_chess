@@ -1128,7 +1128,7 @@ bool Board::pawn_can_move(uint8_t row, uint8_t col, bool color) const {
 // Returns the true value of a long-term king weakness term, from the castling options and their proximity
 
 // Returns the map of every blocked piece
-SquareMap Board::get_all_blocked_pieces(bool color, SquareMap opponent_controls) const {
+SquareMap Board::get_all_blocked_pieces(bool color, const SquareMap& opponent_controls) const {
 
 	// FIXME: how do we detect two pieces blocking each other, such as two adjacent rooks or a rook beside a knight? They currently do not count as blocking one another
 	// TODO: an alternative approach:
@@ -1191,7 +1191,7 @@ SquareMap Board::get_all_blocked_pieces(bool color, SquareMap opponent_controls)
 }
 
 // Returns the map of every piece currently blocked (1) and newly freed (-1)
-bool Board::get_blocked_and_unblocked_pieces(SquareMap& pieces_states, bool color, SquareMap opponent_controls) const {
+bool Board::get_blocked_and_unblocked_pieces(SquareMap& pieces_states, bool color, const SquareMap& opponent_controls) const {
 	
 	// Blocked pieces: pieces with no legal moves, while allowing unblocked pieces' squares
 
@@ -1199,11 +1199,16 @@ bool Board::get_blocked_and_unblocked_pieces(SquareMap& pieces_states, bool colo
 	bool has_unblocked_pieces = false;
 	bool has_blocked_pieces = false;
 
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
+	// Friendly pieces only, in square order (the states are updated in place, so the order matters)
+	uint64_t own_pieces = _occupancies[color ? 0 : 1];
+	while (own_pieces) {
+		{
+			const int sq = pop_lsb(own_pieces);
+			const uint8_t row = static_cast<uint8_t>(sq >> 3);
+			const uint8_t col = sq & 7;
 			uint8_t piece = _array[row][col];
 
-			if (!is_ally(piece, color) || piece == none || pieces_states._array[row][col] == -1) {
+			if (piece == none || pieces_states._array[row][col] == -1) {
 				continue;
 			}
 

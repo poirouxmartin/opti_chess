@@ -1060,10 +1060,10 @@ public:
 	int get_king_placement_weakness(bool player);
 
 	// Returns the map of every blocked piece
-	SquareMap get_all_blocked_pieces(bool color, SquareMap opponent_controls) const;
+	SquareMap get_all_blocked_pieces(bool color, const SquareMap& opponent_controls) const;
 
 	// Updates the map of every currently blocked piece (1) and newly unblocked piece (-1), and returns whether one or more pieces were added to or removed from the map
-	bool get_blocked_and_unblocked_pieces(SquareMap &pieces_states, bool color, SquareMap opponent_controls) const;
+	bool get_blocked_and_unblocked_pieces(SquareMap &pieces_states, bool color, const SquareMap& opponent_controls) const;
 
 
 
