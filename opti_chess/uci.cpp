@@ -100,7 +100,9 @@ UciBudget uci_go_budget(const vector<string>& tok, bool white) {
     } else if (mytime > 0) {
         ub.mode = BudgetMode::TIME;
         // Spread the clock over the moves left before the next control (2 spare), at most 30
-        const double moves_left = movestogo > 0 ? min(30.0, movestogo + 2.0) : 30.0;
+        // OPTI_MOVES_LEFT: horizon override for time-allocation A/B matches (default 30)
+        static const double horizon = getenv("OPTI_MOVES_LEFT") ? atof(getenv("OPTI_MOVES_LEFT")) : 30.0;
+        const double moves_left = movestogo > 0 ? min(horizon, movestogo + 2.0) : horizon;
         ub.budget = (mytime / moves_left + myinc / 2.0) / 1000.0;
         if (ub.budget < 0.05) ub.budget = 0.05;
         if (ub.budget > 10.0) ub.budget = 10.0;
