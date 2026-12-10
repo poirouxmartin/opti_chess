@@ -95,3 +95,42 @@ Stockfish depth-14 centipawn loss, same positions, fixed iterations.
 - The DAG benefit should grow with longer searches (GUI analysis, longer time controls). A match at a longer time control (e.g. 60+0.6) would test that. Not run.
 - GUI cadence change (`08a57c2`) not tested in a window. Required before any GUI hand-off: launch, CTRL-G, CTRL-H/P, check `opti_chess_debug.log`.
 - Only one opponent (Stockfish UCI_Elo 1800) and one time control (10+0.1) were tested.
+
+## 8. Follow-up: endgame gap (branch `dev/poiroux/dag-endgame-1012`)
+
+Context: Martin merged `dev/poiroux/dag-play-1012` into main (pushed, `27ee523`) and asked to close the -19 Elo endgame gap.
+
+### 8.1 Is the gap in move choice or in speed?
+
+- New position set: 316 balanced endgames from Stockfish self-play (seeds 11-14), independent from the 228 used in section 5.
+- Fixed 2500 iterations (game-like budget), Stockfish depth 14 loss: tree 26.5 cp, DAG 24.0 cp, paired -2.5 ± 1.5 cp (z = -1.62, DAG better, not significant), same move 271/316.
+- Speed, interleaved, `go nodes 3000`, 40 endgames x 2: tree 8,226 it/s, DAG 7,703 it/s (-6.4%).
+- Probe build with all path evaluations disabled (`path_child_eval` returning nothing): 7,654 it/s. The path bookkeeping is not the cost.
+- Periodic refresh is about 2% (section 5.4). The rest is not identified. Hypothesis: DAG iterations descend deeper through shared subtrees.
+- Skipping the final refresh of a timed search (it runs after the deadline): DAG search volume at 0.3 s per move 2,064,592 nodes vs 2,099,306 with it, within noise. Not kept.
+
+### 8.2 Endgame match on the new positions
+
+- Same setup as section 5 (Stockfish 17.1 UCI_Elo 1800, 10+0.1, main binary `27ee523`, both modes at the same time).
+
+| Series | Games per mode | Tree | DAG | DAG - tree (paired) |
+|---|---|---|---|---|
+| New endgames (316 x 2 colours) | 632 | 61.9% | 61.3% (+80 vs SF1800, CI +61..+100) | -0.6 ± 1.5 pts, -5 Elo [-26..+18], z = -0.41 |
+| Both position sets (old set counted once, inverse-variance weights) | 1088 distinct start/colour pairs | | | -1.5 ± 1.2 pts, -11 Elo [-27..+6], z = -1.29 |
+
+- The two series of section 5 replayed the same 228 positions, so they were not independent. The pooled z = -2.14 overstated the evidence. On new positions the gap is -5 Elo and not significant.
+
+### 8.3 Change
+
+- Commit `fix(search): never link a DAG child to a node_map entry holding another position`.
+- Cause: `node_map` is keyed by `dag_key` (Zobrist plus the half-move clock from 70 half-moves on), but `recycle_detached_node` erases by the raw Zobrist key. A recycled slot could stay registered and, once reused for another position, be linked as the child of an unrelated move.
+- Fix: the link now checks the position.
+- Test `Uci.DagNodeMapEntryOfAnotherPositionIsNotLinked`: red before the fix (the decoy node was linked).
+- Only reachable when arenas fill and nodes are recycled (long GUI analyses). No effect expected in 10+0.1 games.
+
+### 8.4 Status
+
+- Defaults unchanged (tree in UCI and GUI, DAG with `OPTI_DAG=1` or key `O`).
+- Measured DAG vs tree in endgames: -5 Elo on new positions, -11 Elo combined, neither significant.
+- At equal iterations the DAG plays slightly better endgame moves; it runs about 6% fewer iterations per second.
+- Switching the default is Martin's decision. The earlier rule asked for a point estimate within about -10 Elo; combined is -11, new set alone -5.
