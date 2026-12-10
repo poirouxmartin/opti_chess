@@ -1176,8 +1176,11 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 				// Liveness: the entry may point at a recycled node (GUI
 				// play_move_keep recycles while another arena's map still
 				// references it; recycled nodes are _is_active=false).
-				// Stale => miss (rebuild below).
-				if (shared != nullptr && !shared->_is_active)
+				// Stale => miss (rebuild below). A recycled slot can also be live
+				// again for another position (recycle_detached_node erases by the
+				// raw Zobrist key, the map uses dag_key): check the position too.
+				if (shared != nullptr && (!shared->_is_active || shared->_board == nullptr
+					|| dag_key(*shared->_board) != dag_key(*new_board)))
 					shared = nullptr;
 			}
 		}

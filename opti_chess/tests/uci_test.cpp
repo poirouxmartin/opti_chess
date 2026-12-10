@@ -275,6 +275,45 @@ TEST(Uci, RunnerTimeModeRefreshesDagPeriodically) {
     EXPECT_LE(refreshes, 10);
 }
 
+uint64_t dag_key_of(const Board& b); // exploration_diag.cpp
+
+// A node_map entry whose live node holds another position (a recycled slot reused
+// before its stale entry was erased) must not be linked as the child
+TEST(Uci, DagNodeMapEntryOfAnotherPositionIsNotLinked) {
+    static Evaluator evaluator;
+    reset_search_state();
+    const bool prev = g_tt_node_dag;
+    g_tt_node_dag = true;
+    Board start;
+    start.from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+    Move e4, d4;
+    ASSERT_TRUE(uci_to_move(start, "e2e4", e4));
+    ASSERT_TRUE(uci_to_move(start, "d2d4", d4));
+    Board after_e4;
+    after_e4.copy_data(start, false, false);
+    after_e4.make_move(e4, false, true);
+    // Decoy: a live node of the position after d2d4, registered under the e2e4 key
+    Board* decoy_board = monte_board_buffer.get_first_free_board();
+    ASSERT_TRUE(decoy_board != nullptr);
+    decoy_board->copy_data(start, false, false);
+    decoy_board->_is_active = true;
+    decoy_board->make_move(d4, false, true);
+    Node* decoy = monte_node_buffer.get_first_free_node();
+    ASSERT_TRUE(decoy != nullptr);
+    decoy->reset(false);
+    decoy->_board = decoy_board;
+    decoy->_is_active = true;
+    node_map[dag_key_of(after_e4)] = decoy;
+
+    Node root(&start);
+    root.grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 60, 10);
+    const auto it = root._children.find(e4);
+    ASSERT_TRUE(it != root._children.end());
+    g_tt_node_dag = prev;
+    EXPECT_NE(it->second._node, decoy);
+    EXPECT_EQ(it->second._node->_board->_zobrist_key, after_e4._zobrist_key);
+}
+
 // Batch callers (GUI worker) can skip the end-of-call refresh while it is not due
 TEST(Uci, DagFinalRefreshCanBeDeferred) {
     Puzzle p;
