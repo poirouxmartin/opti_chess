@@ -654,6 +654,8 @@ void dag_debug_report() {
 // value with draw on infinite play (graph_game.h). Single-threaded only (call site
 // checks !g_shared_tree). Returns the number of reachable nodes.
 thread_local long long g_dag_refresh_count = 0;
+thread_local int g_dag_last_reach = 0;
+thread_local bool g_dag_skip_final_refresh = false;
 int refresh_graph_values(Node* root, const PositionHistory& game_history) {
 	g_dag_refresh_count++;
 	thread_local vector<Node*> nodes;
@@ -682,6 +684,7 @@ int refresh_graph_values(Node* root, const PositionHistory& game_history) {
 
 	// Build the game graph (indices are stable: nodes[i] <-> node i)
 	const int reach = (int)nodes.size();
+	g_dag_last_reach = reach;
 	for (int i = 0; i < reach; i++) {
 		Node* n = nodes[i];
 		int links = 0;
@@ -949,7 +952,7 @@ void Node::grogros_zero(BoardBuffer* board_buffer, Evaluator* eval, const double
 		cout << "negative nodes in grogros zero???" << endl;
 	}
 	// Final exact refresh of the DAG at the end of the outermost call
-	if (g_tt_node_dag && !g_shared_tree && g_dag_recursion_depth == 1)
+	if (g_tt_node_dag && !g_shared_tree && g_dag_recursion_depth == 1 && !g_dag_skip_final_refresh)
 		refresh_graph_values(this, *base_path_history);
 
 	// Computation time

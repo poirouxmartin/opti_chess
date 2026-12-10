@@ -247,3 +247,22 @@ TEST(Uci, RunnerTimeModeRefreshesDagPeriodically) {
     EXPECT_GE(refreshes, 1);
     EXPECT_LE(refreshes, 10);
 }
+
+// Batch callers (GUI worker) can skip the end-of-call refresh while it is not due
+TEST(Uci, DagFinalRefreshCanBeDeferred) {
+    Puzzle p;
+    p.fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+    p.category = PuzzleCategory::TACTIC;
+    const bool prev = g_runner_use_dag;
+    g_runner_use_dag = true;
+    const long long before = g_dag_refresh_count;
+    PuzzleRunner::run(p, BudgetMode::NODES, 300.0);
+    const long long with_final = g_dag_refresh_count - before;
+    g_dag_skip_final_refresh = true;
+    PuzzleRunner::run(p, BudgetMode::NODES, 300.0);
+    g_dag_skip_final_refresh = false;
+    const long long deferred = g_dag_refresh_count - before - with_final;
+    g_runner_use_dag = prev;
+    EXPECT_EQ(with_final, 1);
+    EXPECT_EQ(deferred, 0);
+}

@@ -524,6 +524,11 @@ extern bool g_tt_node_dag;
 extern int g_dag_exact_every;
 // Number of refresh_graph_values calls on this thread (cost diagnostics and tests)
 extern thread_local long long g_dag_refresh_count;
+// Reachable graph size seen by the last refresh on this thread
+extern thread_local int g_dag_last_reach;
+// Set by callers that search in small batches (GUI worker): skips the full refresh
+// at the end of the outermost grogros_zero call while it is not due yet
+extern thread_local bool g_dag_skip_final_refresh;
 
 // #11 Plan B - Zobrist key -> LIVE Node*. Distinct from transposition_table
 // (the evaluation TT). Read and populated only when g_tt_node_dag is set. Same

@@ -1762,6 +1762,8 @@ void GUI::compute_worker() {
 		clock_t begin = clock();
 		clock_t last_heavy = 0; // 4Hz throttle for PV/variants strings
 		long long iters = 0;
+		long long dag_since_refresh = 0; // iterations since the last full DAG refresh
+		g_dag_last_reach = 0;
 		_worker_phase.store(1, std::memory_order_release); // search
 		_phase_since.store(begin, std::memory_order_release);
 		while (_compute_running.load(std::memory_order_relaxed)) {
@@ -1808,7 +1810,14 @@ void GUI::compute_worker() {
 			// main thread only reads the snapshot, so long iterations never
 			// block the UI anymore.
 			std::lock_guard<std::mutex> lock(_tree_mutex);
+			// DAG: refresh the whole graph at the end of a batch only when due (the cadence
+			// grogros_zero uses inside one call), not after every batch of 100 iterations
+			dag_since_refresh += worker_batch;
+			const bool dag_refresh_due = dag_since_refresh >= max(1024LL, (long long)g_dag_last_reach / 32);
+			g_dag_skip_final_refresh = !dag_refresh_due;
 			_root_exploration_node->grogros_zero(&monte_board_buffer, _grogros_eval, _alpha, _beta, _gamma, worker_batch, _quiescence_depth);
+			g_dag_skip_final_refresh = false;
+			if (dag_refresh_due) dag_since_refresh = 0;
 
 			// Take snapshot while holding the lock; it is published under
 			// _snapshot_mutex and the main thread reads only its own copy.
