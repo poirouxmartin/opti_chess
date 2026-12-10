@@ -126,10 +126,10 @@ static void run_search_share(ParallelWork* w) {
         root->grogros_zero(&monte_board_buffer, w->evaluator, w->alpha, w->beta, gamma, w->iters, w->quiescence_depth, nullptr, nullptr, 0);
         if (g_shared_trace) { fprintf(stderr, "[SHARE] done root_iters=%d\n", (int)root->_iterations); fflush(stderr); }
     } else {
-        while (!g_search_abort.load(std::memory_order_relaxed)
-            && (double)(clock() - w->t_search_start) / CLOCKS_PER_SEC < w->search_budget_s) {
-            root->grogros_zero(&monte_board_buffer, w->evaluator, w->alpha, w->beta, gamma, 1, w->quiescence_depth, nullptr, nullptr, 0);
-        }
+        // One bounded call (see the TIME branch of PuzzleRunner::run)
+        const clock_t left = (clock_t)(w->search_budget_s * CLOCKS_PER_SEC) - (clock() - w->t_search_start);
+        if (left > 0 && !g_search_abort.load(std::memory_order_relaxed))
+            root->grogros_zero(&monte_board_buffer, w->evaluator, w->alpha, w->beta, gamma, INT_MAX, w->quiescence_depth, nullptr, nullptr, left);
     }
     if (w->shared_root != nullptr) {
         if (g_shared_trace) { fprintf(stderr, "[SHARE] share-iters=%d descs=%lld\n", w->iters, t_dbg_descents); fflush(stderr); }
@@ -499,9 +499,11 @@ PuzzleResult PuzzleRunner::run(const Puzzle& p, BudgetMode mode, double budget,
         // the budget by seconds. Reset per puzzle (never leaks across runs).
         g_search_deadline = t_search_start + (clock_t)(search_budget * CLOCKS_PER_SEC);
         g_search_abort = false;
-        while ((double)(clock() - t_search_start) / CLOCKS_PER_SEC < search_budget) {
-            root.grogros_zero(&monte_board_buffer, evaluator, alpha, beta, gamma, 1, quiescence_depth, nullptr, nullptr, 0);
-        }
+        // One call bounded by max_time, not one call per iteration: in DAG mode every
+        // outermost call ends with a full graph refresh (refresh_graph_values), which
+        // per iteration made the search quadratic in the graph size
+        root.grogros_zero(&monte_board_buffer, evaluator, alpha, beta, gamma, INT_MAX, quiescence_depth, nullptr, nullptr,
+            max((clock_t)1, (clock_t)(search_budget * CLOCKS_PER_SEC)));
         g_search_deadline = 0;
         t_search_end = clock();
     } else if (!did_shared_search && mode == BudgetMode::NODES) {

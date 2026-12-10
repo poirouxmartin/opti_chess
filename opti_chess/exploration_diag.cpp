@@ -653,7 +653,9 @@ void dag_debug_report() {
 // DAG mode: recomputes every DAG value reachable from root as the exact game
 // value with draw on infinite play (graph_game.h). Single-threaded only (call site
 // checks !g_shared_tree). Returns the number of reachable nodes.
+thread_local long long g_dag_refresh_count = 0;
 int refresh_graph_values(Node* root, const PositionHistory& game_history) {
+	g_dag_refresh_count++;
 	thread_local vector<Node*> nodes;
 	thread_local vector<Node*> stack;
 	thread_local robin_map<Node*, int> index;

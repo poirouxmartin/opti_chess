@@ -231,3 +231,19 @@ TEST(Uci, RunnerTreeModeKeepsNodeMapEmpty) {
     EXPECT_GT(dag_nodes, 0u);
     EXPECT_EQ(tree_nodes, 0u);
 }
+
+// A timed DAG search refreshes the graph values periodically, not after every
+// iteration (a full refresh per iteration made game searches quadratic)
+TEST(Uci, RunnerTimeModeRefreshesDagPeriodically) {
+    Puzzle p;
+    p.fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+    p.category = PuzzleCategory::TACTIC;
+    const bool prev = g_runner_use_dag;
+    g_runner_use_dag = true;
+    const long long before = g_dag_refresh_count;
+    PuzzleRunner::run(p, BudgetMode::TIME, 0.5);
+    const long long refreshes = g_dag_refresh_count - before;
+    g_runner_use_dag = prev;
+    EXPECT_GE(refreshes, 1);
+    EXPECT_LE(refreshes, 10);
+}

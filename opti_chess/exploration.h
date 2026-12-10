@@ -522,6 +522,8 @@ extern bool g_tt_node_dag;
 // Periodic exact game-value refresh of the DAG (refresh_graph_values in
 // exploration_diag.cpp). Every g_dag_exact_every iterations, 0 = adaptive.
 extern int g_dag_exact_every;
+// Number of refresh_graph_values calls on this thread (cost diagnostics and tests)
+extern thread_local long long g_dag_refresh_count;
 
 // #11 Plan B - Zobrist key -> LIVE Node*. Distinct from transposition_table
 // (the evaluation TT). Read and populated only when g_tt_node_dag is set. Same
