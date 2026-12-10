@@ -388,9 +388,10 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 	// Overload on the white king
 	int w_king_overloaded = 0;
 
-	// Controlled squares near the king
-	for (uint8_t i = 0; i < 8; i++) {
-		for (uint8_t j = 0; j < 8; j++) {
+	// Controlled squares near the king (the danger table is 0 beyond distance 3: scan that window only,
+	// and not at all when the opposing attacking potential is 0, which multiplies the sum by 0 below)
+	for (int i = max(0, _white_king_pos.row - 3); b_attacking_potential > 0.0f && i <= min(7, _white_king_pos.row + 3); i++) {
+		for (int j = max(0, _white_king_pos.col - 3); j <= min(7, _white_king_pos.col + 3); j++) {
 			// Piece on this square
 			uint8_t p = _array[i][j];
 
@@ -406,9 +407,9 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 	// Overload on the black king
 	int b_king_overloaded = 0;
 
-	// Attacks across the board
-	for (uint8_t i = 0; i < 8; i++) {
-		for (uint8_t j = 0; j < 8; j++) {
+	// Attacks near the king (same window and zero-potential skip as above)
+	for (int i = max(0, _black_king_pos.row - 3); w_attacking_potential > 0.0f && i <= min(7, _black_king_pos.row + 3); i++) {
+		for (int j = max(0, _black_king_pos.col - 3); j <= min(7, _black_king_pos.col + 3); j++) {
 			// Piece on this square
 			uint8_t p = _array[i][j];
 
@@ -525,8 +526,9 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 	// --------------------
 
 	KST0(weak);
-	const int w_weak_squares = static_cast<int>(get_weak_squares(true, true, ctx) * b_attacking_potential);
-	const int b_weak_squares = static_cast<int>(get_weak_squares(false, true, ctx) * w_attacking_potential);
+	// A side whose attacking potential is exactly 0 multiplies these terms by 0: skip the computation
+	const int w_weak_squares = b_attacking_potential > 0.0f ? static_cast<int>(get_weak_squares(true, true, ctx) * b_attacking_potential) : 0;
+	const int b_weak_squares = w_attacking_potential > 0.0f ? static_cast<int>(get_weak_squares(false, true, ctx) * w_attacking_potential) : 0;
 	KST_ACC(weak, g_t_ks_maps_s);
 
 	// ------------------
@@ -542,8 +544,8 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 	constexpr float pawn_storm_danger = 1.5f;
 
 	KST0(storm);
-	int w_pawn_storm = static_cast<int>(get_pawn_storm(true) * pawn_storm_danger * w_attacking_potential);
-	int b_pawn_storm = static_cast<int>(get_pawn_storm(false) * pawn_storm_danger * b_attacking_potential);
+	int w_pawn_storm = w_attacking_potential > 0.0f ? static_cast<int>(get_pawn_storm(true) * pawn_storm_danger * w_attacking_potential) : 0;
+	int b_pawn_storm = b_attacking_potential > 0.0f ? static_cast<int>(get_pawn_storm(false) * pawn_storm_danger * b_attacking_potential) : 0;
 	KST_ACC(storm, g_t_ks_maps_s);
 
 	//if (display_factor != 0.0f) {
@@ -588,8 +590,8 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 	// *** CHECKS ***
 	// --------------
 
-	const int w_checks = static_cast<int>(get_checks_value(&white_controls_map, &black_controls_map, true, &ctx) * w_attacking_potential);
-	const int b_checks = static_cast<int>(get_checks_value(&white_controls_map, &black_controls_map, false, &ctx) * b_attacking_potential);
+	const int w_checks = w_attacking_potential > 0.0f ? static_cast<int>(get_checks_value(&white_controls_map, &black_controls_map, true, &ctx) * w_attacking_potential) : 0;
+	const int b_checks = b_attacking_potential > 0.0f ? static_cast<int>(get_checks_value(&white_controls_map, &black_controls_map, false, &ctx) * b_attacking_potential) : 0;
 
 	//if (display_factor != 0.0f) {
 	//	main_GUI._eval_components += "Checks: " + to_string(w_checks) + " / " + to_string(b_checks) + "\n";
