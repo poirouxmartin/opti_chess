@@ -215,7 +215,8 @@ static void cmd_go(const vector<string>& tok, const string& fen, const Repetitio
     p.fen = fen;
     p.history = hist;
     p.category = PuzzleCategory::TACTIC;
-    UciBudget ub = uci_go_budget(tok, white);
+    b.game_advancement(); // the GUI GrogrosZero time grows with it
+    UciBudget ub = uci_go_budget(tok, white, b._adv);
 
     PuzzleResult r = PuzzleRunner::run(p, ub.mode, ub.budget);
     // Searched value (actual_eval_cp is the root static eval)

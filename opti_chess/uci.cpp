@@ -99,13 +99,21 @@ UciBudget uci_go_budget(const vector<string>& tok, bool white, float adv) {
         ub.budget = movetime / 1000.0;
     } else if (mytime > 0) {
         ub.mode = BudgetMode::TIME;
-        // Spread the clock over the moves left before the next control (2 spare), at most 30
-        // OPTI_MOVES_LEFT: horizon override for time-allocation A/B matches (default 30)
-        static const double horizon = getenv("OPTI_MOVES_LEFT") ? atof(getenv("OPTI_MOVES_LEFT")) : 30.0;
-        const double moves_left = movestogo > 0 ? min(horizon, movestogo + 2.0) : horizon;
-        ub.budget = (mytime / moves_left + myinc / 2.0) / 1000.0;
-        if (ub.budget < 0.05) ub.budget = 0.05;
-        if (ub.budget > 10.0) ub.budget = 10.0;
+        // GrogrosZero time, as in the GUI (gui.cpp play_grogros_zero_move, without its in-search
+        // adjustments): a share of the clock plus 3/4 of the increment, longer in the endgame,
+        // capped by max_time_for_move
+        double ms;
+        if (movestogo > 0) {
+            // UCI only: spread the clock over the moves left before the next control (2 spare),
+            // never below the GUI share. max_time_for_move (a tenth of the clock) assumes sudden
+            // death, so only the half-clock bound applies here
+            const double share = max(static_cast<double>(grogros_time_share), 1.0 / (movestogo + 2.0));
+            ms = min((mytime * share + 0.75 * myinc) * (1.0 + adv), mytime / 2.0);
+        } else {
+            const int t = static_cast<int>(mytime), inc = static_cast<int>(myinc);
+            ms = min(time_to_play_move(t, inc, grogros_time_share) * (1.0 + adv), max_time_for_move(t, inc));
+        }
+        ub.budget = max(ms / 1000.0, 0.05);
         // Never more than half of the clock left after the GUI lag margin: with a short
         // clock, winc/2 or the 50 ms floor alone could exceed it (loss on time)
         constexpr double lag_ms = 50.0;

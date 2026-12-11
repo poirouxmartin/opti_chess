@@ -27,7 +27,9 @@ struct UciBudget {
 };
 
 // Search budget of a "go" command. Precedence: nodes > movetime > own wtime/btime
-// (time/30 + inc/2, clamped to [50 ms, 10 s]) > infinite (20000 nodes) > default 2000 nodes. depth has no effect.
+// (the GUI GrogrosZero time: 2 % of the clock + 3/4 inc, times 1 + adv, capped by max_time_for_move;
+// at least 50 ms, at most half the clock left after a 50 ms lag) > infinite (20000 nodes) > default 2000 nodes.
+// depth has no effect.
 // adv: game advancement of the position (Board::_adv after game_advancement(), 0 opening .. 1 endgame).
 UciBudget uci_go_budget(const std::vector<std::string>& tok, bool white_to_move, float adv = 0.0f);
 

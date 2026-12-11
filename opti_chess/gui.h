@@ -766,7 +766,7 @@ public:
 	void update_grogros_zero_name();
 
 	// Plays the GrogrosZero move or not, depending on the time left
-	void play_grogros_zero_move(float time_proportion_per_move = 0.02f);
+	void play_grogros_zero_move(float time_proportion_per_move = grogros_time_share);
 
 	// Initializes the colours of the chess websites
 	void init_chess_sites();
