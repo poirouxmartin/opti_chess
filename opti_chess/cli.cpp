@@ -238,7 +238,7 @@ extern thread_local long long g_dag_recheck_hits;
 extern long long g_parent_ref_drops;
 
 // Searches a FEN like PuzzleRunner NODES mode (DAG on unless OPTI_NO_DAG) and
-// prints the SEARCHED root value (white POV), not the static eval, at 10 steps
+// prints the SEARCHED root value (white POV), not the static eval, at 10 steps (OPTI_SEARCH_STEPS)
 static int cmd_search(int argc, char** argv) {
     if (argc < 3) return usage();
     const int iters = atoi(argv[2]);
@@ -253,12 +253,19 @@ static int cmd_search(int argc, char** argv) {
     Node root(&b);
     const double t0 = now_s();
     int done = 0;
-    for (int step = 1; step <= 10; step++) {
-        const int target = (int)((long long)iters * step / 10);
+    // OPTI_SEARCH_STEPS=n: n progress lines instead of 10 (value stability traces)
+    const char* steps_env = getenv("OPTI_SEARCH_STEPS");
+    const int steps = steps_env != nullptr && atoi(steps_env) > 0 ? atoi(steps_env) : 10;
+    for (int step = 1; step <= steps; step++) {
+        const int target = (int)((long long)iters * step / steps);
         if (target > done)
             root.grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, target - done, 10, nullptr, nullptr, 0);
         done = target;
         const Move bm = root.get_most_explored_child_move();
+        // GUI header rule (TreeSnapshot::display_evaluation): deep value of the best-score child
+        const Move hm = root.get_best_score_move(0.005, 5.0);
+        const auto hit = hm.is_null_move() ? root._children.end() : root._children.find(hm);
+        const int header = hit != root._children.end() && hit->second._node ? hit->second._node->_deep_evaluation._value : root._deep_evaluation._value;
         cout << "iters " << done
              << " ms " << (long long)((now_s() - t0) * 1000.0)
              << " boards " << (monte_board_buffer._length - (int)monte_board_buffer._free_indices.size())
@@ -268,7 +275,8 @@ static int cmd_search(int argc, char** argv) {
              << " pruned " << g_pruned_nodes
              << " map " << node_map.size() << " hits " << g_dag_link_hits << " misses " << g_dag_link_misses
              << " reps " << g_dag_recheck_hits
-             << " proven " << (int)root._proven << endl;
+             << " proven " << (int)root._proven
+             << " header " << header << " hbest " << (hm.is_null_move() ? string("0000") : move_to_uci(b, hm)) << endl;
     }
     // OPTI_SEARCH_CENSUS=1: read-only iterative DFS over the explored graph.
     // Key = board->_zobrist_key, the same key node_map is indexed with (exploration_diag.cpp:1079, 1248, 1270).
