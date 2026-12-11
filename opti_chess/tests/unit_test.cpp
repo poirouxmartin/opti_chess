@@ -7528,6 +7528,72 @@ TEST(Puzzle, CrossThreadRecycleProbe) {
 // GUI "move takes ages to appear after a long think" (2026-12-11): replays the
 // UI-thread work of GUI::play_move_keep after a long search (sibling subtree
 // recycling + TT/node_map clear) and times it. Perf-named: not in the CI set.
+extern thread_local unsigned g_qclock_check;
+static Node* probe_fresh_root(const char* fen) {
+	PoolSizing ps = compute_pool_sizing();
+	if (!monte_board_buffer._init) monte_board_buffer.init(ps.board_length);
+	if (!monte_node_buffer._init) monte_node_buffer.init(ps.node_length);
+	monte_board_buffer.reset(); monte_node_buffer.reset();
+	transposition_table.clear(); node_map.clear();
+	g_buffers_full_logged = false; g_tt_main_search = false; g_tt_node_dag = false;
+	g_search_abort.store(false); g_search_deadline.store((clock_t)0);
+	Board b;
+	b.from_fen(fen);
+	Board* rb = monte_board_buffer.get_first_free_board();
+	rb->copy_data(b, false, true);
+	rb->_is_active = true;
+	Node* root = monte_node_buffer.get_first_free_node();
+	root->reset(false);
+	root->_board = rb;
+	root->_is_active = true;
+	return root;
+}
+// Known bug, red on purpose (Debug* is outside the CI filter, docs/REGRESSION-AUDIT-1112.md):
+// a deadline abort inside the quiescence of a freshly expanded child returns a partial
+// bound (exploration_diag.cpp:2842) that is stored as the child's exact deep value and
+// marked fully explored (exploration_diag.cpp:1331-1354). Only the GUI worker and the
+// TIME puzzle mode set g_search_deadline; UCI stops between iterations.
+// Compares each root child after one aborted expansion with the same search unaborted.
+TEST(DebugProbe, AbortedLeafValue) {
+	static Evaluator evaluator;
+	const char* fens[] = {
+		"r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 8",
+		"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+		"5rk1/1bq2p2/ppn1NRp1/2p4p/2P4Q/NP2P1P1/P6r/R4K2 w - - 0 21",
+		"r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
+	};
+	int runs = 0, fired = 0, compared = 0, differ = 0, big = 0, max_abs = 0;
+	for (int fi = 0; fi < 4; fi++) for (int k : {0, 3, 8, 20}) for (int r : {5, 40, 200}) {
+		const char* fen = fens[fi];
+		Node* a = probe_fresh_root(fen);
+		if (k > 0) a->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, k, 10);
+		g_qclock_check = 1024u - (unsigned)r;
+		g_search_deadline.store((clock_t)1);
+		a->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 1, 10);
+		const bool f = g_search_abort.load();
+		g_search_deadline.store((clock_t)0); g_search_abort.store(false);
+		runs++; fired += f;
+		std::map<std::pair<int,int>, int> va;
+		for (auto const& [m, link] : a->_children)
+			if (link._node && link._node->_fully_explored && link._node->_deep_evaluation._evaluated)
+				va[{m.start_row * 8 + m.start_col, m.end_row * 8 + m.end_col}] = link._node->_deep_evaluation._value;
+		Node* bn = probe_fresh_root(fen);
+		bn->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, k + 1, 10);
+		for (auto const& [m, link] : bn->_children) {
+			auto it = va.find({m.start_row * 8 + m.start_col, m.end_row * 8 + m.end_col});
+			if (it == va.end() || !link._node || !link._node->_deep_evaluation._evaluated) continue;
+			compared++;
+			const int d = abs(it->second - link._node->_deep_evaluation._value);
+			if (d > 0) { differ++; cout << "  [probe] fen#" << fi <<" k=" << k << " r=" << r << " fired=" << f << " aborted=" << it->second << " ref=" << link._node->_deep_evaluation._value << endl; }
+			if (d >= 200) big++;
+			max_abs = max(max_abs, d);
+		}
+	}
+	cout << "  [probe] runs=" << runs << " fired=" << fired << " compared=" << compared << " differ=" << differ << " >=200cp=" << big << " max=" << max_abs << endl;
+	EXPECT_GT(fired, 0) << "the forced deadline never fired: the probe measures nothing";
+	EXPECT_EQ(differ, 0) << "aborted expansions kept partial values as exact child values";
+}
+
 static double gui_move_recycle_ms(bool dag, int iterations, int* nodes_out) {
 	static Evaluator evaluator;
 	PoolSizing ps = compute_pool_sizing();
