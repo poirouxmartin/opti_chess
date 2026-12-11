@@ -7525,6 +7525,63 @@ TEST(Puzzle, CrossThreadRecycleProbe) {
     g_tt_node_dag = false;
     g_search_abort.store(false, std::memory_order_release);
 }
+// GUI "move takes ages to appear after a long think" (2026-12-11): replays the
+// UI-thread work of GUI::play_move_keep after a long search (sibling subtree
+// recycling + TT/node_map clear) and times it. Perf-named: not in the CI set.
+static double gui_move_recycle_ms(bool dag, int iterations, int* nodes_out) {
+	static Evaluator evaluator;
+	PoolSizing ps = compute_pool_sizing();
+	if (!monte_board_buffer._init) monte_board_buffer.init(ps.board_length);
+	if (!monte_node_buffer._init) monte_node_buffer.init(ps.node_length);
+	monte_board_buffer.reset(); monte_node_buffer.reset();
+	transposition_table.clear(); node_map.clear();
+	g_buffers_full_logged = false; g_tt_main_search = false; g_tt_node_dag = dag;
+	g_search_abort.store(false, std::memory_order_release);
+	g_search_deadline.store((clock_t)0, std::memory_order_release);
+	Board b;
+	b.from_fen("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 8");
+	Board* root_board = monte_board_buffer.get_first_free_board();
+	root_board->copy_data(b, false, true);
+	root_board->_is_active = true;
+	Node* root = monte_node_buffer.get_first_free_node();
+	root->reset(false);
+	root->_board = root_board;
+	root->_is_active = true;
+	root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, iterations, 10);
+	*nodes_out = monte_node_buffer._length - (int)monte_node_buffer._free_indices.size();
+	const Move played = root->get_most_explored_child_move();
+	const auto t0 = std::chrono::steady_clock::now();
+	for (auto const& [m, link] : root->_children) {
+		if (m == played) continue;
+		Node* child = link._node;
+		child->_parent_count--;
+		if (child->_parent_count <= 0) {
+			child->reset(true);
+			recycle_detached_node(child);
+		}
+	}
+	const double recycle_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	transposition_table.clear(); node_map.clear();
+	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	cout << "  [gui-move] recycle_ms=" << recycle_ms << " clear_ms=" << ms - recycle_ms << endl;
+	root->reset(true);
+	recycle_detached_node(root);
+	monte_board_buffer.reset(); monte_node_buffer.reset();
+	g_tt_node_dag = false;
+	return ms;
+}
+
+TEST(GuiMovePerf, RecycleAfterLongThinkIsFast) {
+	for (const bool dag : { false, true }) {
+		int nodes = 0;
+		const double ms = gui_move_recycle_ms(dag, 30000, &nodes);
+		cout << "  [gui-move] mode=" << (dag ? "dag" : "tree") << " live_nodes=" << nodes
+			<< " recycle+clear_ms=" << ms << endl;
+		// A played move must show up at once: 250 ms is a visible but tolerable hitch
+		EXPECT_LT(ms, 250.0) << (dag ? "dag" : "tree");
+	}
+}
+
 TEST(Puzzle, TempAutopsy16) {
     static Evaluator evaluator;
     const char* fen = "r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2b1/PqP3PP/7K w - - 0 25";
