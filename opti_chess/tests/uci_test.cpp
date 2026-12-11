@@ -166,6 +166,31 @@ TEST(Uci, GoBudgetFitsTheClock) {
     EXPECT_NEAR(u.budget, 10.0 / 7.0, 1e-9);
 }
 
+// Card 1166: a clock "go" spends the GUI GrogrosZero time, time_to_play_move(clock, inc,
+// grogros_time_share) * (1 + game advancement), capped by max_time_for_move
+TEST(Uci, GoBudgetFollowsGrogrosZero) {
+    // 15 min, no increment: 18 s, above the old 10 s cap
+    UciBudget u = uci_go_budget(toks({"go", "wtime", "900000"}), true);
+    EXPECT_EQ(u.mode, BudgetMode::TIME);
+    EXPECT_NEAR(u.budget, 18.0, 1e-9);
+
+    // 10 s + 0.1 s (match time control): 0.2 s + 0.075 s
+    u = uci_go_budget(toks({"go", "btime", "10000", "binc", "100"}), false);
+    EXPECT_NEAR(u.budget, 0.275, 1e-9);
+
+    // Endgame (advancement 1) doubles the base: 3 min + 2 s gives 2 * (3.6 + 1.5) s
+    u = uci_go_budget(toks({"go", "wtime", "180000", "winc", "2000"}), true, 1.0f);
+    EXPECT_NEAR(u.budget, 10.2, 1e-9);
+
+    // The doubled base is capped by max_time_for_move: 20 s + 5 s gives min(8.3, 2 + 3.75) s
+    u = uci_go_budget(toks({"go", "wtime", "20000", "winc", "5000"}), true, 1.0f);
+    EXPECT_NEAR(u.budget, 5.75, 1e-9);
+
+    // Same values as the GUI helpers
+    EXPECT_NEAR(uci_go_budget(toks({"go", "wtime", "300000", "winc", "3000"}), true).budget * 1000.0,
+        min(static_cast<double>(time_to_play_move(300000, 3000, grogros_time_share)), max_time_for_move(300000, 3000)), 1e-6);
+}
+
 TEST(Uci, GoBudgetPrecedence) {
     UciBudget u = uci_go_budget(toks({"go", "nodes", "500", "movetime", "100"}), true);
     EXPECT_EQ(u.mode, BudgetMode::NODES);
@@ -175,17 +200,19 @@ TEST(Uci, GoBudgetPrecedence) {
     EXPECT_EQ(u.mode, BudgetMode::TIME);
     EXPECT_NEAR(u.budget, 0.25, 1e-9);
 
+    // GrogrosZero time (card 1166, 2026-12-11): 2 % of 60 s + 3/4 of 1 s (was 60/30 + 1/2 = 2.5 s)
     auto clock = toks({"go", "wtime", "60000", "btime", "1000", "winc", "1000", "binc", "0"});
     u = uci_go_budget(clock, true);
     EXPECT_EQ(u.mode, BudgetMode::TIME);
-    EXPECT_NEAR(u.budget, 2.5, 1e-9);
+    EXPECT_NEAR(u.budget, 1.95, 1e-9);
     u = uci_go_budget(clock, false);
     EXPECT_EQ(u.mode, BudgetMode::TIME);
     EXPECT_NEAR(u.budget, 0.05, 1e-9);
 
+    // No 10 s cap any more (card 1166): 2 % of one hour
     u = uci_go_budget(toks({"go", "wtime", "3600000"}), true);
     EXPECT_EQ(u.mode, BudgetMode::TIME);
-    EXPECT_NEAR(u.budget, 10.0, 1e-9);
+    EXPECT_NEAR(u.budget, 72.0, 1e-9);
 
     u = uci_go_budget(toks({"go", "infinite"}), true);
     EXPECT_EQ(u.mode, BudgetMode::NODES);

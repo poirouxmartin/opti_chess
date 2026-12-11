@@ -66,7 +66,7 @@ string uci_apply_position(const vector<string>& tok, const string& cur, vector<s
     return b.to_fen();
 }
 
-UciBudget uci_go_budget(const vector<string>& tok, bool white) {
+UciBudget uci_go_budget(const vector<string>& tok, bool white, float adv) {
     long long nodes = 0, movetime = 0, depth = 0, wtime = 0, btime = 0, winc = 0, binc = 0, movestogo = 0;
     bool infinite = false;
     for (size_t i = 1; i < tok.size(); i++) {

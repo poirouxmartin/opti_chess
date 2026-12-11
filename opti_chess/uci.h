@@ -28,7 +28,8 @@ struct UciBudget {
 
 // Search budget of a "go" command. Precedence: nodes > movetime > own wtime/btime
 // (time/30 + inc/2, clamped to [50 ms, 10 s]) > infinite (20000 nodes) > default 2000 nodes. depth has no effect.
-UciBudget uci_go_budget(const std::vector<std::string>& tok, bool white_to_move);
+// adv: game advancement of the position (Board::_adv after game_advancement(), 0 opening .. 1 endgame).
+UciBudget uci_go_budget(const std::vector<std::string>& tok, bool white_to_move, float adv = 0.0f);
 
 // UCI score of a white-POV eval from the side to move: "cp <n>", or "mate <n>" for mate scores
 std::string uci_score(const Board& b, int white_eval);
