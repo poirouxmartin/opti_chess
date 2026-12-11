@@ -276,7 +276,9 @@ static int cmd_search(int argc, char** argv) {
              << " map " << node_map.size() << " hits " << g_dag_link_hits << " misses " << g_dag_link_misses
              << " reps " << g_dag_recheck_hits
              << " proven " << (int)root._proven
-             << " header " << header << " hbest " << (hm.is_null_move() ? string("0000") : move_to_uci(b, hm)) << endl;
+             << " header " << header << " hbest " << (hm.is_null_move() ? string("0000") : move_to_uci(b, hm))
+             << " kids " << root.children_count() << "/" << (int)b._got_moves
+             << " static " << root._static_evaluation._value << endl;
     }
     // OPTI_SEARCH_CENSUS=1: read-only iterative DFS over the explored graph.
     // Key = board->_zobrist_key, the same key node_map is indexed with (exploration_diag.cpp:1079, 1248, 1270).
