@@ -561,3 +561,18 @@ void dag_debug_report();
 // node that is detached for good, NEVER on a node that is reset and then reused
 // in place (the load_FEN root / the "else" branch of play-move) -> double free otherwise.
 void recycle_detached_node(Node* node);
+
+// Subtrees dropped by a played move or a search reset, freed later. Freeing a
+// big tree costs ~0.5 us (tree) to ~1.5 us (DAG) per node: done on the GUI
+// thread it froze the board for seconds after a long think. The GUI detaches
+// on its thread (O(root children)) and its worker drains before searching.
+// The owner serialises detach/drain with any search on these arenas.
+struct DeferredFree {
+	std::vector<Node*> pending;
+	// Detaches every child of `parent` except `keep` (nullptr: all of them) and
+	// queues those no other parent references. Does not clear parent->_children.
+	void detach_children(Node* parent, const Move* keep);
+	// Frees the queued subtrees; in DAG mode also frees the arena nodes that
+	// `live_root` no longer reaches. Returns how many subtrees were queued.
+	size_t drain(Node* live_root);
+};

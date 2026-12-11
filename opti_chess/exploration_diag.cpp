@@ -1975,6 +1975,35 @@ void recycle_detached_node(Node* node) {
 }
 
 // Resets a single node's own fields (non-recursive part).
+static int free_unreachable_nodes(Node* root);
+
+void DeferredFree::detach_children(Node* parent, const Move* keep) {
+	for (auto const& [m, link] : parent->_children) {
+		if (keep != nullptr && m == *keep)
+			continue;
+		Node* child = link._node;
+		if (child == nullptr)
+			continue;
+		child->_parent_count--;
+		if (child->_parent_count <= 0)
+			pending.push_back(child);
+	}
+}
+
+size_t DeferredFree::drain(Node* live_root) {
+	const size_t n = pending.size();
+	for (Node* child : pending) {
+		child->reset(true);
+		recycle_detached_node(child);
+	}
+	pending.clear();
+	// One subtree at a time leaves the DAG cycles that span several of them
+	// (their parent counts never reach 0): sweep what the live tree no longer reaches
+	if (n > 0 && g_tt_node_dag && !g_shared_tree && live_root != nullptr)
+		free_unreachable_nodes(live_root);
+	return n;
+}
+
 static void reset_node_fields(Node* node) {
 	node->_latest_first_move_explored = -1;
 	node->_nodes = 0;
@@ -2063,11 +2092,21 @@ static int collapse_light_subtrees(Node* root, int min_iterations) {
 	int freed = (int)to_recycle.size();
 
 	// Cycles inside a detached subtree keep their parent counts above 0 and no
-	// later reset can reach them (leak): free every active node of the arena
-	// the root no longer reaches
-	std::fill(mark.begin(), mark.end(), 0);
+	// later reset can reach them (leak)
+	freed += free_unreachable_nodes(root);
+	return freed;
+}
+
+// Frees every active node of this thread's node arena that `root` no longer
+// reaches (cycles of detached DAG subtrees). Returns the number freed.
+static int free_unreachable_nodes(Node* root) {
+	Node* const base = monte_node_buffer._nodes;
+	const int length = monte_node_buffer._length;
+	auto slot = [&](const Node* p) -> int { return (p >= base && p < base + length) ? (int)(p - base) : -1; };
+	thread_local std::vector<char> mark;
+	mark.assign(length, 0);
 	if (slot(root) >= 0) mark[slot(root)] = 1;
-	stack.assign(1, root);
+	std::vector<Node*> stack{ root };
 	while (!stack.empty()) {
 		Node* p = stack.back();
 		stack.pop_back();
@@ -2095,8 +2134,7 @@ static int collapse_light_subtrees(Node* root, int min_iterations) {
 		reset_node_fields(x);
 		recycle_detached_node(x);
 	}
-	freed += (int)unreachable.size();
-	return freed;
+	return (int)unreachable.size();
 }
 
 // Frees about a quarter of the node arena (threshold raised x4 until enough

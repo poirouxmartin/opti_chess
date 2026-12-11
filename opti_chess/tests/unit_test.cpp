@@ -7550,22 +7550,31 @@ static double gui_move_recycle_ms(bool dag, int iterations, int* nodes_out) {
 	root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, iterations, 10);
 	*nodes_out = monte_node_buffer._length - (int)monte_node_buffer._free_indices.size();
 	const Move played = root->get_most_explored_child_move();
+	// UI thread, as GUI::play_move_keep: detach the non-played subtrees,
+	// adopt the played child as the new root, clear the maps
+	DeferredFree deferred;
 	const auto t0 = std::chrono::steady_clock::now();
-	for (auto const& [m, link] : root->_children) {
-		if (m == played) continue;
-		Node* child = link._node;
-		child->_parent_count--;
-		if (child->_parent_count <= 0) {
-			child->reset(true);
-			recycle_detached_node(child);
-		}
-	}
-	const double recycle_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	deferred.detach_children(root, &played);
+	Node* const next_root = root->_children[played]._node;
+	root->reset(false);
+	next_root->_parent_count--;
+	recycle_detached_node(root);
 	transposition_table.clear(); node_map.clear();
 	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-	cout << "  [gui-move] recycle_ms=" << recycle_ms << " clear_ms=" << ms - recycle_ms << endl;
-	root->reset(true);
-	recycle_detached_node(root);
+	// Worker thread, before its next search: free them
+	const auto t1 = std::chrono::steady_clock::now();
+	deferred.drain(next_root);
+	const double drain_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+	cout << "  [gui-move] ui_ms=" << ms << " worker_drain_ms=" << drain_ms << endl;
+	// DEL (GUI::reset_search_keep_board) then the worker drain: only the
+	// root may stay; every other slot must come back (no leak, no double free)
+	deferred.detach_children(next_root, nullptr);
+	next_root->reset(false);
+	next_root->_is_active = true;
+	deferred.drain(next_root);
+	recycle_detached_node(next_root);
+	EXPECT_EQ((int)monte_node_buffer._free_indices.size(), monte_node_buffer._length) << "node arena fully reclaimed";
+	EXPECT_EQ((int)monte_board_buffer._free_indices.size(), monte_board_buffer._length) << "board arena fully reclaimed";
 	monte_board_buffer.reset(); monte_node_buffer.reset();
 	g_tt_node_dag = false;
 	return ms;

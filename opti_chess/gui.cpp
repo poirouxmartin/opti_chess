@@ -792,7 +792,9 @@ bool GUI::install_position(const Board& position) {
 // Clears the search tree but keeps the live position intact
 void GUI::reset_search_keep_board() {
 	const Board saved(*_board, true, true);
-	_root_exploration_node->reset();
+	// The whole tree goes to the worker (freed before its next search)
+	_deferred_free.detach_children(_root_exploration_node, nullptr);
+	_root_exploration_node->reset(false);
 	_board->copy_data(saved, true, true);
 	_root_exploration_node->_board = _board;
 	_root_exploration_node->_is_active = true;
@@ -1051,7 +1053,12 @@ bool GUI::play_move_keep(Move move)
 		return false;
 	}
 
+	const auto t_enter = std::chrono::steady_clock::now();
+	auto ms_since = [](std::chrono::steady_clock::time_point t) {
+		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+	};
 	stop_compute(__FUNCTION__);
+	debug_log("[play_move_keep] timing stop_compute=%.1fms", ms_since(t_enter));
 	_position_epoch++; // real tree mutation: worker drops hint maps on next wake
 
 	// Main-thread tree mutations hold _tree_mutex (defense in depth: covers
@@ -1124,24 +1131,13 @@ bool GUI::play_move_keep(Move move)
 			// Former root: detached further down (replaced by next_root), not reused
 			// in place -> to be recycled explicitly (approach B).
 			Node* const old_root = _root_exploration_node;
+			const auto t_detach = std::chrono::steady_clock::now();
 
-			for (auto const& [m, child_link] : _root_exploration_node->_children) {
-				if (m != move) {
-					Node* child = child_link._node;
-					child->_parent_count--;
-					if (child->_parent_count <= 0) {
-						debug_log("[play_move_keep] recycling child move=%d->%d child=%p parent_count=0 nodes=%d iters=%d children=%d",
-							(int)m.start_row * 8 + m.start_col, (int)m.end_row * 8 + m.end_col,
-							(void*)child, (int)child->_nodes, (int)child->_iterations,
-							(int)child->_children.size());
-						child->reset(true);
-						// Enfant non choisi definitivement detache -> recyclage.
-						recycle_detached_node(child);
-					}
-				}
-			}
-
-			//cout << "toto" << endl;
+			// Non-played subtrees: detached here, freed by the worker (O(root children) on this thread)
+			const size_t pending_before = _deferred_free.pending.size();
+			_deferred_free.detach_children(_root_exploration_node, &move);
+			debug_log("[play_move_keep] deferred %d subtrees (pending %d)",
+				(int)(_deferred_free.pending.size() - pending_before), (int)_deferred_free.pending.size());
 
 			// Save positions history BEFORE reset (reset clears it)
 			auto saved_positions_history = _root_exploration_node->_board->_positions_history;
@@ -1150,10 +1146,6 @@ bool GUI::play_move_keep(Move move)
 			// internally, and clears _children.  Do NOT call reset_board()
 			// explicitly — Node::reset already handles it.
 			_root_exploration_node->reset(false);
-
-			//cout << "tata" << endl;
-
-			// The parent and all the children will have to be deleted (TODO)
 
 			// Update the search node
 			next_root->_parent_count--;
@@ -1183,6 +1175,7 @@ bool GUI::play_move_keep(Move move)
 			// Former root, now orphaned (next_root is the new root):
 			// recycling of its node + board (B_R), distinct from next_root.
 			recycle_detached_node(old_root);
+			debug_log("[play_move_keep] timing detach_siblings=%.1fms", ms_since(t_detach));
 			//_root_exploration_node->_board = &_board;
 		}
 
@@ -1200,7 +1193,9 @@ bool GUI::play_move_keep(Move move)
 	}
 
 	_root_exploration_node->_board = _board;
+	const auto t_buffers = std::chrono::steady_clock::now();
 	reset_buffers(); // #6: systematic TT/node_map clear on position change
+	debug_log("[play_move_keep] timing reset_buffers=%.1fms", ms_since(t_buffers));
 
 	_board->get_moves();
 
@@ -1231,6 +1226,7 @@ bool GUI::play_move_keep(Move move)
 	}
 
 	log_position("move");
+	debug_log("[play_move_keep] timing total=%.1fms", ms_since(t_enter));
 	return true;
 }
 
@@ -1757,6 +1753,17 @@ void GUI::compute_worker() {
 		sync_bench_env();
 		g_tt_node_dag = _tt_node_dag;
 		g_tt_main_search = _tt_main_search;
+		{
+			// Subtrees dropped by play/reset on the UI thread: freed here,
+			// before this search reuses the arenas (same lock as tree surgery)
+			std::lock_guard<std::mutex> lock(_tree_mutex);
+			if (!_deferred_free.pending.empty()) {
+				const auto t_free0 = std::chrono::steady_clock::now();
+				const size_t freed = _deferred_free.drain(_root_exploration_node);
+				debug_log("[worker] freed %d deferred subtrees (%.1f ms)", (int)freed,
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_free0).count());
+			}
+		}
 
 		debug_log("[worker] start budget=%.2fs qdepth=%d", _compute_budget_s, _quiescence_depth);
 		clock_t begin = clock();

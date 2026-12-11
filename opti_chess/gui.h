@@ -266,6 +266,9 @@ public:
 	std::atomic<bool> _compute_running{ false };
 	std::atomic<bool> _compute_done{ false };
 	std::mutex _tree_mutex;
+	// Subtrees dropped by play/reset, freed by the worker before its next
+	// search (under _tree_mutex): a played move shows at once after a long think
+	DeferredFree _deferred_free;
 	double _compute_budget_s = 0.1;
 	// Worker heartbeat (clock of last finished iteration) for the stillborn
 	// watchdog in grogros_analysis.
