@@ -441,6 +441,8 @@ static int cmd_search(int argc, char** argv) {
                      << " visits " << link._chosen_iterations
                      << " stored " << c->_deep_evaluation._value
                      << " avg " << c->_deep_evaluation._avg_score
+                     << " unc " << c->_deep_evaluation._uncertainty
+                     << " winnable " << c->_deep_evaluation._winnable_white << "/" << c->_deep_evaluation._winnable_black
                      << " standpat " << c->_is_stand_pat_eval
                      << " kids " << c->children_count() << "/" << (int)c->_board->_got_moves
                      << " pathval " << (c->_has_path_value ? to_string(c->_path_value._value) : string("-"))

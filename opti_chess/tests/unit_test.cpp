@@ -3720,6 +3720,21 @@ TEST(Search, PlaysTerminalDrawWhenLost) {
 	EXPECT_EQ(r.chosen_move.end_col, 6);
 }
 
+// Audit 4.1 (docs/ROOT-CHOICE.md): Nxd5 (-560, SF +514 for Black) must beat
+// Bxh3 (-386, SF +33), which only led on a WDL artefact at low budgets.
+TEST(Search, RootChoiceWonPositionPlaysValue) {
+	Puzzle p;
+	p.fen = "r2nkb1r/p1pb1pp1/5n2/1pqBp1N1/3pPP2/1PP2QpP/P2P2P1/R1B2R1K b kq - 1 16";
+	p.category = PuzzleCategory::TACTIC;
+	for (const int budget : { 500, 750 }) {
+		auto r = PuzzleRunner::run(p, BudgetMode::NODES, budget);
+		EXPECT_EQ(r.chosen_move.start_row, 5) << "budget " << budget;
+		EXPECT_EQ(r.chosen_move.start_col, 5) << "budget " << budget;
+		EXPECT_EQ(r.chosen_move.end_row, 4) << "budget " << budget;
+		EXPECT_EQ(r.chosen_move.end_col, 3) << "budget " << budget;
+	}
+}
+
 // Perpetual by repetition (game rule, FIDE threefold):
 // 2kr1r2/Q7/2p5/7P/1PP5/4Pp2/P7/2K5 w, Qb6 f2 Qxc6+ Kb8 Qb6+ Kc8
 // Qc6+ ... must draw EXACTLY at the 3rd Qc6+ (count 3), never before

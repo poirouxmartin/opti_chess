@@ -85,6 +85,14 @@ std::atomic<clock_t> g_search_deadline{0};
 std::atomic<bool> g_search_abort{false};
 thread_local unsigned g_qclock_check = 0;
 bool g_search_avg_cap = (getenv("OPTI_AVG_CAP") != nullptr);            // cap softmax suppression: re-gate post-fix
+// Root choice (docs/ROOT-CHOICE.md, gated NODES-500 and NODES-2000). Env value 0
+// restores the former behaviour.
+// OPTI_ROOT_ROBUST=f: the played move is the best-valued child among those with
+// at least f * (visits of the most visited child).
+static const double g_root_robust_frac = [] { const char* e = getenv("OPTI_ROOT_ROBUST"); return e ? atof(e) : 0.5; }();
+// OPTI_AVG_FLOOR=x: floor of the (1 - max_avg_score) normaliser of the WDL term in
+// get_node_score, so two winning moves are not separated by exp(-10) for a small WDL gap.
+static const double g_avg_norm_floor = [] { const char* e = getenv("OPTI_AVG_FLOOR"); return e ? atof(e) : 0.25; }();
 
 bool g_adaptive_quiescence = (getenv("OPTI_ADAPTIVE") != nullptr);
 bool g_selective_deepening = (getenv("OPTI_NO_SELECTIVE") == nullptr); // selective 212/2000 is new baseline (disable with OPTI_NO_SELECTIVE=1)
@@ -1884,7 +1892,24 @@ Move Node::get_most_explored_child_move() {
 	if (!proven_win_move.is_null_move())
 		return proven_win_move;
 
-	const Move chosen = !best_unlost.is_null_move() ? best_unlost : best_move;
+	Move chosen = !best_unlost.is_null_move() ? best_unlost : best_move;
+
+	// OPTI_ROOT_ROBUST (docs/ROOT-CHOICE.md): among the children with enough
+	// visits, play the best value instead of the most visited.
+	if (g_root_robust_frac > 0.0 && has_board && !chosen.is_null_move()) {
+		const int lead_visits = _children.find(chosen)->second._chosen_iterations;
+		int best_value = INT_MIN;
+		for (auto const& [move, child_link] : _children) {
+			if (child_link._node == nullptr || child_link._node->_is_terminal) continue;
+			if (g_mcts_solver && child_link._node->_proven == -node_color) continue;
+			if (child_link._chosen_iterations < g_root_robust_frac * lead_visits) continue;
+			const int value = child_link._node->_deep_evaluation._value * node_color;
+			if (value > best_value) {
+				best_value = value;
+				chosen = move;
+			}
+		}
+	}
 
 	// Terminal children get no visits, so a terminal draw (insufficient material,
 	// stalemate) or a threefold repetition never shows in _chosen_iterations. An
@@ -3643,7 +3668,7 @@ double Node::get_node_score(const double alpha, const double beta, const int max
 	// exp(-AVG_TERM_CAP) so unproven lines stay schedulable while proven bad
 	// ones are still strongly discouraged.
 	constexpr double AVG_TERM_CAP = 12.0;
-	const double avg_term = -beta * (1 - avg_score) / (1 - max_avg_score + min_constant) * max_avg_score / (avg_score + min_constant);
+	const double avg_term = -beta * (1 - avg_score) / max(1 - max_avg_score + min_constant, g_avg_norm_floor) * max_avg_score / (avg_score + min_constant);
 	const double capped = g_search_avg_cap ? max(avg_term, -AVG_TERM_CAP) : avg_term;
 	const double score_score = exp(capped) + min_constant;
 
