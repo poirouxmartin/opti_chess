@@ -1332,6 +1332,21 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 
 		const uint32_t q_path_draws_before = g_q_path_draws;
 		child->quiescence(board_buffer, eval, child_depth, alpha, beta, -INT32_MAX, INT32_MAX, network, true, 0, &branch_history);
+		// Deadline abort inside the leaf quiescence: its value is a partial bound, not
+		// the child's value. Undo the expansion instead of publishing it: a fresh child
+		// (and the quiescence nodes built under it) is freed, an existing one gets its
+		// previous value back and stays unexplored. No backup on this path.
+		if (g_search_abort) {
+			if (created_new_node) {
+				child->reset(true); // also drops its node_map entry (recycle_detached_node)
+				recycle_detached_node(child);
+			}
+			else {
+				child->_deep_evaluation = old_deep_evaluation;
+				child->_quiescence_depth = old_quiescence_depth;
+			}
+			return;
+		}
 		// The leaf value holds a repetition draw of THIS path: unpublish the node, a
 		// transposition reached without that history must build its own (no GHI).
 		if (g_q_path_draws != q_path_draws_before) {
@@ -3073,6 +3088,12 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 			{
 				PathScope _ps(branch_history, *child->_board);
 				score = - child->quiescence(board_buffer, eval, new_depth - 1, search_alpha, search_beta, -beta, -alpha, network, false, beta_margin, &branch_history);
+			}
+			// Aborted below: score is a partial bound. Never cut, store or propagate it.
+			if (g_search_abort) {
+				_time_spent += clock() - begin_monte_time;
+				QCOUNT(abort);
+				return alpha;
 			}
 			// A quiet move to a terminal draw is a repetition of this path (or, rarely,
 			// a stalemate): either way the score is not stored as a value of the position.

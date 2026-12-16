@@ -7548,13 +7548,13 @@ static Node* probe_fresh_root(const char* fen) {
 	root->_is_active = true;
 	return root;
 }
-// Known bug, red on purpose (Debug* is outside the CI filter, docs/REGRESSION-AUDIT-1112.md):
-// a deadline abort inside the quiescence of a freshly expanded child returns a partial
-// bound (exploration_diag.cpp:2842) that is stored as the child's exact deep value and
-// marked fully explored (exploration_diag.cpp:1331-1354). Only the GUI worker and the
-// TIME puzzle mode set g_search_deadline; UCI stops between iterations.
-// Compares each root child after one aborted expansion with the same search unaborted.
-TEST(DebugProbe, AbortedLeafValue) {
+// Regression (docs/REGRESSION-AUDIT-1112.md finding 1, fixed in docs/STABILITY-1612.md):
+// a deadline abort inside the quiescence of a freshly expanded child returned a partial
+// bound that was stored as the child's exact deep value and marked fully explored.
+// Only the GUI worker and the TIME puzzle mode set g_search_deadline; UCI stops between
+// iterations. Compares each root child after one aborted expansion with the same search
+// unaborted. Was DebugProbe.AbortedLeafValue (red, outside CI) until the fix.
+TEST(Search, AbortedLeafValueNotPublished) {
 	static Evaluator evaluator;
 	const char* fens[] = {
 		"r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 8",
