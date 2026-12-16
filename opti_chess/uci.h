@@ -21,6 +21,10 @@ bool uci_to_move(Board& b, const std::string& s, Move& out);
 std::string uci_apply_position(const std::vector<std::string>& tok, const std::string& current, std::vector<std::string>* info = nullptr,
 	RepetitionHistory* history = nullptr);
 
+// Claimable draw (halfmove clock >= 100 or a third occurrence of the root): search it as the position before the claim.
+// Rewrites the FEN clock to 99 and caps the root repetition count at 2, in place.
+void uci_reopen_claimable_draw(std::string& fen, RepetitionHistory& history);
+
 struct UciBudget {
 	BudgetMode mode = BudgetMode::NODES;
 	double budget = 2000.0;

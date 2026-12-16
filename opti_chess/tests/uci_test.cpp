@@ -332,3 +332,74 @@ TEST(Uci, DagFinalRefreshCanBeDeferred) {
     EXPECT_EQ(with_final, 1);
     EXPECT_EQ(deferred, 0);
 }
+
+// The move "go" answers (cmd_go in cli.cpp): "0000" unless the searched move is legal
+static string searched_bestmove(const string& fen, const PuzzleResult& r) {
+    Board b;
+    b.from_fen(fen);
+    Move legal;
+    string want = move_to_uci(b, r.chosen_move);
+    return uci_to_move(b, want, legal) ? want : "0000";
+}
+
+// A claimable draw as root (50-move clock or threefold) must still get a legal move
+TEST(Uci, ClaimableDrawRootStillGetsAMove) {
+    // Halfmove clock 141 in the FEN, empty history
+    string fen = "8/8/1k6/1p2K3/1P6/8/8/8 w - - 141 111";
+    RepetitionHistory history;
+    uci_reopen_claimable_draw(fen, history);
+    Puzzle p;
+    p.fen = fen;
+    p.history = history;
+    p.category = PuzzleCategory::TACTIC;
+    PuzzleResult r = PuzzleRunner::run(p, BudgetMode::NODES, 200.0);
+    EXPECT_NE(searched_bestmove(fen, r), "0000");
+
+    // Third occurrence of the start position through the move list
+    RepetitionHistory threefold;
+    string root = uci_apply_position(
+        toks({"position", "startpos", "moves", "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"}),
+        UCI_START_FEN, nullptr, &threefold);
+    uci_reopen_claimable_draw(root, threefold);
+    Puzzle q;
+    q.fen = root;
+    q.history = threefold;
+    q.category = PuzzleCategory::TACTIC;
+    PuzzleResult s = PuzzleRunner::run(q, BudgetMode::NODES, 200.0);
+    EXPECT_NE(searched_bestmove(root, s), "0000");
+}
+
+// A TIME budget shorter than the first completed iteration must still return a legal move
+// (separate trees, 2 threads: the merge of empty trees gave a null move, UCI answered 0000)
+TEST(Uci, ShortTimeBudgetAlwaysGivesALegalMove) {
+    // Restores OPTI_THREADS on scope exit, also when an assertion fails
+    struct ThreadsEnv {
+        ThreadsEnv() { _putenv_s("OPTI_THREADS", "2"); }
+        ~ThreadsEnv() { _putenv_s("OPTI_THREADS", ""); }
+    } env;
+    const char* fens[] = {
+        "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 8",
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "5rk1/1bq2p2/ppn1NRp1/2p4p/2P4Q/NP2P1P1/P6r/R4K2 w - - 0 21",
+        "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
+        UCI_START_FEN.c_str(),
+    };
+    int nulls = 0;
+    for (int round = 0; round < 6; round++) {
+        for (const char* fen : fens) {
+            Puzzle p;
+            p.fen = fen;
+            p.category = PuzzleCategory::TACTIC;
+            const PuzzleResult r = PuzzleRunner::run(p, BudgetMode::TIME, 0.002);
+            Board b;
+            b.from_fen(fen);
+            b.get_moves();
+            bool legal = false;
+            for (int i = 0; i < b._got_moves; i++)
+                if (b._moves[i] == r.chosen_move) legal = true;
+            if (!legal) nulls++;
+            EXPECT_TRUE(legal) << fen << " round " << round;
+        }
+    }
+    EXPECT_EQ(nulls, 0);
+}

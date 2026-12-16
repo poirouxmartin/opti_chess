@@ -211,9 +211,12 @@ static void cmd_go(const vector<string>& tok, const string& fen, const Repetitio
     b.from_fen(fen);
     bool white = b._player;
 
+    string root_fen = fen;
+    RepetitionHistory root_hist = hist;
+    uci_reopen_claimable_draw(root_fen, root_hist);
     Puzzle p;
-    p.fen = fen;
-    p.history = hist;
+    p.fen = root_fen;
+    p.history = root_hist;
     p.category = PuzzleCategory::TACTIC;
     b.game_advancement(); // the GUI GrogrosZero time grows with it
     UciBudget ub = uci_go_budget(tok, white, b._adv);

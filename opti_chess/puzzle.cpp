@@ -207,7 +207,7 @@ static void ensure_pool(int n_workers) {
 
 bool g_runner_use_dag = true;
 
-PuzzleResult PuzzleRunner::run(const Puzzle& p, BudgetMode mode, double budget,
+static PuzzleResult run_once(const Puzzle& p, BudgetMode mode, double budget,
     Evaluator* evaluator, int quiescence_depth,
     double alpha, double beta, double gamma) {
     // Concentration sweep hook: OPTI_GAMMA overrides the gamma arg so
@@ -570,6 +570,28 @@ PuzzleResult PuzzleRunner::run(const Puzzle& p, BudgetMode mode, double budget,
             s_overhead_ema_s = 0.7 * s_overhead_ema_s + 0.3 * overhead;
     }
     return result;
+}
+
+PuzzleResult PuzzleRunner::run(const Puzzle& p, BudgetMode mode, double budget,
+    Evaluator* evaluator, int quiescence_depth,
+    double alpha, double beta, double gamma) {
+    PuzzleResult r = run_once(p, mode, budget, evaluator, quiescence_depth, alpha, beta, gamma);
+    if (mode != BudgetMode::TIME || !r.chosen_move.is_null_move()) return r;
+    // A deadline that expires before the first completed iteration leaves no root move, and UCI
+    // would answer 0000 (a forfeit). Search a few nodes instead when the root has legal moves.
+    Board b;
+    b.from_fen(p.fen);
+    if (!p.history.empty()) b._positions_history = p.history;
+    b.get_moves();
+    if (b._got_moves == 0 || b.is_game_over(3) != 0) return r;
+    const PuzzleResult fb = run_once(p, BudgetMode::NODES, 8, evaluator, quiescence_depth, alpha, beta, gamma);
+    r.chosen_move = fb.chosen_move;
+    r.chosen_move_san = fb.chosen_move_san;
+    r.searched_eval_cp = fb.searched_eval_cp;
+    r.iterations += fb.iterations;
+    r.total_nodes += fb.total_nodes;
+    r.time_s += fb.time_s;
+    return r;
 }
 
 PuzzleRunner::BatchResult PuzzleRunner::run_batch(

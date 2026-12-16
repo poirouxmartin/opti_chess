@@ -1,6 +1,7 @@
 #include "uci.h"
 #include <algorithm>
 #include <cstdlib>
+#include <sstream>
 
 using namespace std;
 
@@ -64,6 +65,23 @@ string uci_apply_position(const vector<string>& tok, const string& cur, vector<s
     }
     if (history) *history = b._positions_history;
     return b.to_fen();
+}
+
+void uci_reopen_claimable_draw(string& fen, RepetitionHistory& history) {
+    // A claimable draw is not a finished game in UCI: search it as the position before the claim, so every
+    // non-resetting move stays a draw and a capture or pawn move is valued normally
+    istringstream in(fen);
+    vector<string> f;
+    for (string s; in >> s;) f.push_back(s);
+    if (f.size() == 6 && stoi(f[4]) >= max_half_moves) {
+        f[4] = to_string(max_half_moves - 1);
+        fen = f[0];
+        for (size_t i = 1; i < f.size(); i++) fen += " " + f[i];
+    }
+    Board b;
+    b.from_fen(fen);
+    auto it = history.find(b._zobrist_key);
+    if (it != history.end() && it.value() > 2) it.value() = 2;
 }
 
 UciBudget uci_go_budget(const vector<string>& tok, bool white, float adv) {
