@@ -85,7 +85,9 @@ def play_game(args, start, opening_idx, opti_white, game_no, results_lock):
                 break
             side = board.turn
             engine = opti if side == opti_color else sf
-            if args.tc:
+            if args.nodes and side == opti_color:
+                limit = chess.engine.Limit(nodes=args.nodes)
+            elif args.tc:
                 limit = chess.engine.Limit(white_clock=clocks[chess.WHITE], black_clock=clocks[chess.BLACK],
                                            white_inc=inc, black_inc=inc)
             else:
@@ -93,7 +95,7 @@ def play_game(args, start, opening_idx, opti_white, game_no, results_lock):
             t0 = time.perf_counter()
             played = engine.play(board, limit, game=game_no)
             elapsed = time.perf_counter() - t0
-            if args.tc:
+            if args.tc and not args.nodes:
                 clocks[side] -= elapsed
                 if clocks[side] < 0:
                     result = "0-1" if side == chess.WHITE else "1-0"
@@ -138,6 +140,8 @@ def main():
     p.add_argument("--sf-elo", type=int, default=1800)
     p.add_argument("--tc", default="10+0.1", help="base+inc in seconds; empty string to use --movetime")
     p.add_argument("--movetime", type=int, default=300, help="ms per move when --tc is empty")
+    p.add_argument("--nodes", type=int, default=0,
+                   help="OptiChess searches this many iterations per move (no clock); Stockfish uses --movetime")
     p.add_argument("--rounds", type=int, default=1, help="passes over the opening list (2 games per opening each)")
     p.add_argument("--openings", type=int, default=len(OPENINGS), help="use the first N openings")
     p.add_argument("--fens", help="start positions file (one FEN per line, text after ';' ignored) "
@@ -147,6 +151,8 @@ def main():
     p.add_argument("--pgn", help="write all games to this PGN file")
     args = p.parse_args()
     args.engine = [args.engine, "uci"]
+    if args.nodes:
+        args.tc = ""  # no clock: Stockfish plays --movetime, OptiChess --nodes
 
     if args.fens:
         with open(args.fens, encoding="utf-8") as f:
