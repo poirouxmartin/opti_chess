@@ -403,3 +403,24 @@ TEST(Uci, ShortTimeBudgetAlwaysGivesALegalMove) {
     }
     EXPECT_EQ(nulls, 0);
 }
+
+// A flag left set by an aborted TIME search must not stop a later NODES search
+TEST(Uci, NodesSearchIgnoresAStaleAbortFlag) {
+    // Clears the flag on scope exit, also when an assertion fails
+    struct AbortGuard {
+        ~AbortGuard() { g_search_abort = false; }
+    } guard;
+    g_search_abort = true;
+    Puzzle p;
+    p.fen = UCI_START_FEN;
+    p.category = PuzzleCategory::TACTIC;
+    const PuzzleResult r = PuzzleRunner::run(p, BudgetMode::NODES, 200.0);
+    EXPECT_GT(r.iterations, 1);
+    Board b;
+    b.from_fen(UCI_START_FEN);
+    b.get_moves();
+    bool legal = false;
+    for (int i = 0; i < b._got_moves; i++)
+        if (b._moves[i] == r.chosen_move) legal = true;
+    EXPECT_TRUE(legal);
+}
