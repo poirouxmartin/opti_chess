@@ -1646,75 +1646,17 @@ int Board::get_trapped_pieces(const EvalControls& ctx) const {
 
 				// Penalty increased by how few uncontrolled squares the piece can reach
 
+				// Squares the piece reaches (first piece met included), not friendly, where its side
+				// has more controls than the opponent (pawns are never counted)
 				int safe_squares = 0;
-
-				// Pawn
-				if (p == w_pawn) {
-				}
-
-				// Knight
-				if (p == w_knight) {
-					for (int k = 0; k < 8; k++) {
-						int i2 = row + knight_directions[k][0];
-						int j2 = col + knight_directions[k][1];
-
-						if (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8)
-							safe_squares += (b_controls._array[i2][j2] < w_controls._array[i2][j2]) && !is_white(_array[i2][j2]);
-					}
-				}
-				
-				// Straight-line sliders
-				if (p == w_rook || p == w_queen) {
-					for (int k = 0; k < 4; k++) {
-						int i2 = row + rect_directions[k][0];
-						int j2 = col + rect_directions[k][1];
-
-						while (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8) {
-							// If the square is uncontrolled and no friendly piece blocks it
-							safe_squares += (b_controls._array[i2][j2] < w_controls._array[i2][j2]) && !is_white(_array[i2][j2]);
-
-							if (_array[i2][j2] != none) {
-								break;
-							}
-
-							i2 += rect_directions[k][0];
-							j2 += rect_directions[k][1];
-						}
+				if (p != w_pawn) {
+					uint64_t reach = ctx.attacks[sq] & ~_occupancies[0];
+					while (reach) {
+						const int s2 = pop_lsb(reach);
+						safe_squares += (&b_controls._array[0][0])[s2] < (&w_controls._array[0][0])[s2];
 					}
 				}
 
-				// Diagonal sliders
-				if (p == w_bishop || p == w_queen) {
-					for (int k = 0; k < 4; k++) {
-						int i2 = row + diag_directions[k][0];
-						int j2 = col + diag_directions[k][1];
-
-						while (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8) {
-							// If the square is uncontrolled and no friendly piece blocks it
-							safe_squares += (b_controls._array[i2][j2] < w_controls._array[i2][j2]) && !is_white(_array[i2][j2]);
-
-							if (_array[i2][j2] != none) {
-								break;
-							}
-
-							i2 += diag_directions[k][0];
-							j2 += diag_directions[k][1];
-						}
-					}
-				}
-
-				// King
-				if (p == w_king) {
-					for (int k = 0; k < 8; k++) {
-						int i2 = row + all_directions[k][0];
-						int j2 = col + all_directions[k][1];
-
-						if (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8)
-							safe_squares += (b_controls._array[i2][j2] < w_controls._array[i2][j2]) && !is_white(_array[i2][j2]);
-					}
-				}
-
-				// How trapped the piece is
 				const float trapped_malus = trapped_factor / ((safe_squares + 1) * (safe_squares + 1));
 
 				bool attacked = b_controls._array[row][col] != 0;
@@ -1769,71 +1711,14 @@ int Board::get_trapped_pieces(const EvalControls& ctx) const {
 
 				// Penalty increased by how few uncontrolled squares the piece can reach
 
+				// Squares the piece reaches (first piece met included), not friendly, where its side
+				// has more controls than the opponent (pawns are never counted)
 				int safe_squares = 0;
-
-				// Pawn
-				if (p == b_pawn) {
-				}
-
-				// Knight
-				if (p == b_knight) {
-					for (int k = 0; k < 8; k++) {
-						int i2 = row + knight_directions[k][0];
-						int j2 = col + knight_directions[k][1];
-
-						if (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8)
-							safe_squares += (w_controls._array[i2][j2] < b_controls._array[i2][j2]) && !is_black(_array[i2][j2]);
-					}
-				}
-
-				// Straight-line sliders
-				if (p == b_rook || p == b_queen) {
-					for (int k = 0; k < 4; k++) {
-						int i2 = row + rect_directions[k][0];
-						int j2 = col + rect_directions[k][1];
-
-						while (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8) {
-							// If the square is uncontrolled and no friendly piece blocks it
-							safe_squares += (w_controls._array[i2][j2] < b_controls._array[i2][j2]) && !is_black(_array[i2][j2]);
-
-							if (_array[i2][j2] != none) {
-								break;
-							}
-
-							i2 += rect_directions[k][0];
-							j2 += rect_directions[k][1];
-						}
-					}
-				}
-
-				// Diagonal sliders
-				if (p == b_bishop || p == b_queen) {
-					for (int k = 0; k < 4; k++) {
-						int i2 = row + diag_directions[k][0];
-						int j2 = col + diag_directions[k][1];
-
-						while (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8) {
-							// If the square is uncontrolled and no friendly piece blocks it
-							safe_squares += (w_controls._array[i2][j2] < b_controls._array[i2][j2]) && !is_black(_array[i2][j2]);
-
-							if (_array[i2][j2] != none) {
-								break;
-							}
-
-							i2 += diag_directions[k][0];
-							j2 += diag_directions[k][1];
-						}
-					}
-				}
-
-				// King
-				if (p == b_king) {
-					for (int k = 0; k < 8; k++) {
-						int i2 = row + all_directions[k][0];
-						int j2 = col + all_directions[k][1];
-
-						if (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8)
-							safe_squares += (w_controls._array[i2][j2] < b_controls._array[i2][j2]) && !is_black(_array[i2][j2]);
+				if (p != b_pawn) {
+					uint64_t reach = ctx.attacks[sq] & ~_occupancies[1];
+					while (reach) {
+						const int s2 = pop_lsb(reach);
+						safe_squares += (&w_controls._array[0][0])[s2] < (&b_controls._array[0][0])[s2];
 					}
 				}
 
