@@ -1,4 +1,5 @@
 #include "board.h"
+#include "attacks.h"
 #include "exploration.h"
 #include "gui.h"
 #include "useful_functions.h"
@@ -320,8 +321,8 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 
 	// Attaquants
 	KST0(atk);
-	int w_attacking_power = get_king_attackers(true);
-	int b_attacking_power = get_king_attackers(false);
+	int w_attacking_power = get_king_attackers(true, ctx);
+	int b_attacking_power = get_king_attackers(false, ctx);
 	KST_ACC(atk, g_t_ks_power_s);
 
 	// The more attack there is, the harder it is to defend even with many defenders -> exponential?
@@ -337,12 +338,12 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 	b_attacking_power = static_cast<int>(b_attacking_power * piece_attack_factor);
 
 	// Defenders
-	//int w_defending_power = get_king_defenders(true) * piece_defense_factor * (1.0f + 0.5f * (1.0f - b_attacking_potential));
-	//int b_defending_power = get_king_defenders(false) * piece_defense_factor * (1.0f + 0.5f * (1.0f - w_attacking_potential));
+	//int w_defending_power = get_king_defenders(true, ctx) * piece_defense_factor * (1.0f + 0.5f * (1.0f - b_attacking_potential));
+	//int b_defending_power = get_king_defenders(false, ctx) * piece_defense_factor * (1.0f + 0.5f * (1.0f - w_attacking_potential));
 
 	KST0(def);
-	int w_defending_power = static_cast<int>(get_king_defenders(true) * piece_defense_factor * (1.0f + 0.35f * (1.0f - b_attacking_potential)));
-	int b_defending_power = static_cast<int>(get_king_defenders(false) * piece_defense_factor * (1.0f + 0.35f * (1.0f - w_attacking_potential)));
+	int w_defending_power = static_cast<int>(get_king_defenders(true, ctx) * piece_defense_factor * (1.0f + 0.35f * (1.0f - b_attacking_potential)));
+	int b_defending_power = static_cast<int>(get_king_defenders(false, ctx) * piece_defense_factor * (1.0f + 0.35f * (1.0f - w_attacking_potential)));
 	KST_ACC(def, g_t_ks_power_s);
 
 	// Defence by the king alone
@@ -1190,7 +1191,7 @@ int Board::get_king_proximity(const EvalControls& ctx)
 }
 
 // Returns a value for the pieces attacking the enemy king
-int Board::get_king_attackers(bool color) {
+int Board::get_king_attackers(bool color, const EvalControls& ctx) {
 	// Sliding pieces: just walk the rank/file/diagonal. If a pawn blocks, is it a pawn near the king? Otherwise, does it control squares around the king?
 
 	// FIXME: should only the piece count matter?
@@ -1240,6 +1241,12 @@ int Board::get_king_attackers(bool color) {
 	// Number of controls around the king
 	int king_attackers = 0;
 
+	// Zones around the attacked king, squares the attacker's own pawns stand on
+	const int king_sq = king_pos.row * 8 + king_pos.col;
+	const uint64_t zone1 = attacks::ATTACKS.zone1[king_sq];
+	const uint64_t zone2 = attacks::ATTACKS.zone2[king_sq];
+	const uint64_t own_pawns = _bitboards[color ? w_pawn : b_pawn];
+
 	//1k1rr3/1pp1q3/pnn1b3/4p3/3pP1p1/PP1P3p/1BPNN2K/R3QR1B b - - 1 46
 
 	// Look at every friendly piece on the board
@@ -1285,132 +1292,13 @@ int Board::get_king_attackers(bool color) {
 				}
 			}
 
-			// Knight
-			if (p == (color ? w_knight : b_knight)) {
-				for (uint8_t m = 0; m < 8; m++) {
-					int new_i = row + knight_directions[m][0];
-					int new_j = col + knight_directions[m][1];
-
-					if (!is_in(new_i, 0, 7) || !is_in(new_j, 0, 7))
-						continue;
-
-					uint8_t p2 = _array[new_i][new_j];
-
-					// The square cannot be attacked
-					if (p2 == (color ? w_pawn : b_pawn))
-						continue;
-
-					uint8_t di = static_cast<uint8_t>(abs(new_i - king_pos.row));
-					uint8_t dj = static_cast<uint8_t>(abs(new_j - king_pos.col));
-
-					// If the knight controls a square around the king
-					if (di <= 2 && dj <= 2) {
-						if (di <= 1 && dj <= 1) {
-							attacks++;
-						}
-						else {
-							semi_attacks++;
-						}
-					}
-				}
-			}
-
-			// Straight-line sliders
-			if ((p == (color ? w_rook : b_rook)) || (p == (color ? w_queen : b_queen))) {
-
-				for (uint8_t m = 0; m < 4; m++) {
-
-					// Is the piece obstructed by another piece in this direction?
-					bool blocked = false;
-
-					int mi = rect_directions[m][0];
-					int mj = rect_directions[m][1];
-
-					int new_i = row + mi;
-					int new_j = col + mj;
-
-					while (is_in(new_i, 0, 7) && is_in(new_j, 0, 7)) {
-						uint8_t p2 = _array[new_i][new_j];
-
-						uint8_t di = static_cast<uint8_t>(abs(new_i - king_pos.row));
-						uint8_t dj = static_cast<uint8_t>(abs(new_j - king_pos.col));
-
-						// The square cannot be attacked
-						if (p2 == (color ? w_pawn : b_pawn))
-							break;
-
-						// If the piece controls a square around the king
-						if (di <= 2 && dj <= 2) {
-							if (di <= 1 && dj <= 1 && !blocked) {
-								attacks++;
-							}
-							else {
-								semi_attacks++;
-							}
-						}
-
-						// If a piece blocks the square
-						if (p2 != none) {
-							blocked = true;
-						}
-
-						// If a pawn blocks the square
-						if (p2 == w_pawn || p2 == b_pawn)
-							break;
-
-						new_i += mi;
-						new_j += mj;
-					}
-				}
-			}
-
-			// Diagonal sliders
-			if ((p == (color ? w_bishop : b_bishop)) || (p == (color ? w_queen : b_queen))) {
-
-				for (uint8_t m = 0; m < 4; m++) {
-
-					// Is the piece obstructed by another piece in this direction?
-					bool blocked = false;
-
-					int mi = diag_directions[m][0];
-					int mj = diag_directions[m][1];
-
-					int new_i = row + mi;
-					int new_j = col + mj;
-
-					while (is_in(new_i, 0, 7) && is_in(new_j, 0, 7)) {
-						uint8_t p2 = _array[new_i][new_j];
-
-						uint8_t di = static_cast<uint8_t>(abs(new_i - king_pos.row));
-						uint8_t dj = static_cast<uint8_t>(abs(new_j - king_pos.col));
-
-						// The square cannot be attacked
-						if (p2 == (color ? w_pawn : b_pawn))
-							break;
-
-						// If the piece controls a square around the king
-						if (di <= 2 && dj <= 2) {
-							if (di <= 1 && dj <= 1 && !blocked) {
-								attacks++;
-							}
-							else {
-								semi_attacks++;
-							}
-						}
-
-						// If a piece blocks the square
-						if (p2 != none) {
-							blocked = true;
-						}
-
-						// If a pawn blocks the square
-						if (p2 == w_pawn || p2 == b_pawn)
-							break;
-
-						new_i += mi;
-						new_j += mj;
-					}
-				}
+			// Knight and sliders, from the shared attack bitboards: a square holding a friendly
+			// pawn is never reached; sliders walk through pieces up to the first pawn, squares
+			// past the first piece met only counting as semi-attacks
+			if (p != (color ? w_pawn : b_pawn) && p != (color ? w_king : b_king)) {
+				const uint64_t reached = p == (color ? w_knight : b_knight) ? ctx.attacks[sq] : ctx.pawn_rays[sq];
+				attacks = static_cast<uint8_t>(__popcnt64(ctx.attacks[sq] & ~own_pawns & zone1));
+				semi_attacks = static_cast<uint8_t>(__popcnt64(reached & ~own_pawns & zone2) - attacks);
 			}
 
 			// King
@@ -1470,7 +1358,7 @@ int Board::get_king_attackers(bool color) {
 	return king_attackers;
 }
 
-int Board::get_king_defenders(bool color) {
+int Board::get_king_defenders(bool color, const EvalControls& ctx) {
 	// Sliding pieces: just walk the rank/file/diagonal. If a pawn blocks, is it a pawn near the king? Otherwise, does it control squares around the king?
 
 	// r1b2b1r/ppN3pp/1k6/2p5/3Q1B2/8/PP3PPP/n1R3K1 w - - 0 20: Black has few defenders here
@@ -1496,6 +1384,12 @@ int Board::get_king_defenders(bool color) {
 
 	// Number of controls around the king
 	int king_defenders = 0;
+
+	// Zones around the king, rows in front of it (towards the enemy side)
+	const int king_sq = king_pos.row * 8 + king_pos.col;
+	const uint64_t zone1 = attacks::ATTACKS.zone1[king_sq];
+	const uint64_t zone2 = attacks::ATTACKS.zone2[king_sq];
+	const uint64_t front = color ? attacks::ATTACKS.rows_above[king_pos.row] : attacks::ATTACKS.rows_below[king_pos.row];
 
 	// Look at every friendly piece on the board
 	uint64_t occ = _occupancies[color ? 0 : 1];
@@ -1537,105 +1431,15 @@ int Board::get_king_defenders(bool color) {
 				}
 			}
 
-			// Knight
-			if (p == (color ? w_knight : b_knight)) {
-				for (uint8_t m = 0; m < 8; m++) {
-					int new_i = row + knight_directions[m][0];
-					int new_j = col + knight_directions[m][1];
-
-					if (!is_in(new_i, 0, 7) || !is_in(new_j, 0, 7))
-						continue;
-
-					uint8_t di = static_cast<uint8_t>(abs(new_i - king_pos.row));
-					uint8_t dj = static_cast<uint8_t>(abs(new_j - king_pos.col));
-					bool front_square = color ? new_i > king_pos.row : new_i < king_pos.row;
-
-					// If the knight controls a square around the king
-					if (di <= 2 && dj <= 2) {
-						if (front_square && di <= 1 && dj <= 1) {
-							defenses++;
-						}
-						else {
-							semi_defenses++;
-						}
-					}
-				}
-			}
-
-			// Straight-line sliders
-			if ((p == (color ? w_rook : b_rook)) || (p == (color ? w_queen : b_queen))) {
-
-				for (uint8_t m = 0; m < 4; m++) {
-					int mi = rect_directions[m][0];
-					int mj = rect_directions[m][1];
-
-					int new_i = row + mi;
-					int new_j = col + mj;
-
-					while (is_in(new_i, 0, 7) && is_in(new_j, 0, 7)) {
-						uint8_t p2 = _array[new_i][new_j];
-
-						uint8_t di = static_cast<uint8_t>(abs(new_i - king_pos.row));
-						uint8_t dj = static_cast<uint8_t>(abs(new_j - king_pos.col));
-						bool front_square = color ? new_i > king_pos.row : new_i < king_pos.row;
-
-						// If the piece controls a square around the king
-						if (di <= 2 && dj <= 2) {
-							if (front_square && di <= 1 && dj <= 1) {
-								defenses++;
-							}
-							else {
-								semi_defenses++;
-							}
-						}
-
-						// If a piece blocks the square
-						if (p2 != none)
-							break;
-
-						// Si 
-
-						new_i += mi;
-						new_j += mj;
-					}
-				}
-			}
-
-			// Diagonal sliders
-			if ((p == (color ? w_bishop : b_bishop)) || (p == (color ? w_queen : b_queen))) {
-
-				for (uint8_t m = 0; m < 4; m++) {
-					int mi = diag_directions[m][0];
-					int mj = diag_directions[m][1];
-
-					int new_i = row + mi;
-					int new_j = col + mj;
-
-					while (is_in(new_i, 0, 7) && is_in(new_j, 0, 7)) {
-						uint8_t p2 = _array[new_i][new_j];
-
-						uint8_t di = static_cast<uint8_t>(abs(new_i - king_pos.row));
-						uint8_t dj = static_cast<uint8_t>(abs(new_j - king_pos.col));
-						bool front_square = color ? new_i > king_pos.row : new_i < king_pos.row;
-
-						// If the piece controls a square around the king
-						if (di <= 2 && dj <= 2) {
-							if (front_square && di <= 1 && dj <= 1) {
-								defenses++;
-							}
-							else {
-								semi_defenses++;
-							}
-						}
-
-						// If a pawn blocks the square
-						if (p2 == w_pawn || p2 == b_pawn)
-							break;
-
-						new_i += mi;
-						new_j += mj;
-					}
-				}
+			// Knight and sliders, from the shared attack bitboards: straight lines stop on the
+			// first piece met, diagonals on the first pawn met (both included)
+			if (p != (color ? w_pawn : b_pawn) && p != (color ? w_king : b_king)) {
+				const uint8_t type = piece_type(p);
+				const uint64_t reached = type == 2 || type == 4 ? ctx.attacks[sq]
+					: type == 3 ? ctx.pawn_rays[sq]
+					: (ctx.attacks[sq] & attacks::ATTACKS.rect_lines[sq]) | (ctx.pawn_rays[sq] & attacks::ATTACKS.diag_lines[sq]);
+				defenses = static_cast<uint8_t>(__popcnt64(reached & zone1 & front));
+				semi_defenses = static_cast<uint8_t>(__popcnt64(reached & zone2) - defenses);
 			}
 
 			// King

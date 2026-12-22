@@ -9,12 +9,13 @@
 //    get_controls_around_king(): enemy control map around the king (king moves, castling).
 //  - add_pawn_moves / add_knight_moves / add_rect_moves / add_diag_moves / add_king_moves take
 //    the pin and the interposition mask. en_passant_exposes_king() covers the en passant pin case.
-//  - Attack tables (AttackTables in the anonymous namespace below) are constexpr; sliders use
+//  - Attack tables (AttackTables in attacks.h) are constexpr; sliders use
 //    classical rays, not magic bitboards. Square index = row * 8 + col, row 0 = rank 1.
 //  - add_move() drops moves beyond max_moves = 100 (board.h).
 // See also: board.h, board.cpp (make_move), board_fen.cpp, docs/ARCHITECTURE.md (Move generation).
 
 #include "board.h"
+#include "attacks.h"
 
 #include <algorithm>
 #include <bit>
@@ -22,58 +23,10 @@
 
 namespace {
 
-	// Precomputed attack tables (square index = row * 8 + col, row 0 = rank 1)
-	struct AttackTables {
-		uint64_t knight[64];
-		uint64_t king[64];
-		uint64_t pawn[2][64];	// [0]: squares a white pawn on sq captures, [1]: same for a black pawn
-		uint64_t ray[8][64];	// empty-board rays, in all_directions order (0-3 diagonal, 4-7 straight)
-		uint64_t lines[64];		// union of the 8 rays (every square a queen on an empty board reaches)
-	};
-
-	constexpr AttackTables make_attack_tables() {
-		AttackTables t{};
-		for (int sq = 0; sq < 64; sq++) {
-			const int r = sq >> 3, c = sq & 7;
-			auto set = [](uint64_t& bb, int rr, int cc) { if (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) bb |= 1ULL << (rr * 8 + cc); };
-			for (int k = 0; k < 8; k++)
-				set(t.knight[sq], r + knight_directions[k][0], c + knight_directions[k][1]);
-			for (int d = 0; d < 8; d++) {
-				const int dr = all_directions[d][0], dc = all_directions[d][1];
-				set(t.king[sq], r + dr, c + dc);
-				for (int rr = r + dr, cc = c + dc; rr >= 0 && rr < 8 && cc >= 0 && cc < 8; rr += dr, cc += dc)
-					t.ray[d][sq] |= 1ULL << (rr * 8 + cc);
-				t.lines[sq] |= t.ray[d][sq];
-			}
-			set(t.pawn[0][sq], r + 1, c - 1);
-			set(t.pawn[0][sq], r + 1, c + 1);
-			set(t.pawn[1][sq], r - 1, c - 1);
-			set(t.pawn[1][sq], r - 1, c + 1);
-		}
-		return t;
-	}
-
-	constexpr AttackTables ATTACKS = make_attack_tables();
-
-	// Squares reached along one ray, stopping on (and including) the first blocker
-	inline uint64_t ray_attacks(const int d, const int sq, const uint64_t occ) noexcept {
-		const uint64_t ray = ATTACKS.ray[d][sq];
-		const uint64_t blockers = ray & occ;
-		if (!blockers)
-			return ray;
-		// Directions 2, 3, 6, 7 increase the square index: nearest blocker = lowest bit
-		const bool increasing = (d & 2) != 0;
-		const int b = increasing ? std::countr_zero(blockers) : 63 - std::countl_zero(blockers);
-		return ray ^ ATTACKS.ray[d][b];
-	}
-
-	inline uint64_t diag_attacks(const int sq, const uint64_t occ) noexcept {
-		return ray_attacks(0, sq, occ) | ray_attacks(1, sq, occ) | ray_attacks(2, sq, occ) | ray_attacks(3, sq, occ);
-	}
-
-	inline uint64_t rect_attacks(const int sq, const uint64_t occ) noexcept {
-		return ray_attacks(4, sq, occ) | ray_attacks(5, sq, occ) | ray_attacks(6, sq, occ) | ray_attacks(7, sq, occ);
-	}
+	using attacks::ATTACKS;
+	using attacks::ray_attacks;
+	using attacks::diag_attacks;
+	using attacks::rect_attacks;
 
 	// Enemy pieces attacking square sq, the side to move being player (true = white)
 	inline uint64_t enemy_attackers(const uint64_t* bitboards, const uint64_t occ, const bool player, const int sq) noexcept {

@@ -346,6 +346,13 @@ struct EvalControls {
 	SquareMap black;
 	SquareMap white_pawns;
 	SquareMap black_pawns;
+	// Attack bitboards, by square, of every piece on the board (other squares unset):
+	// attacks[sq] stops on the first piece met (included); for sliders, pawn_rays[sq]
+	// only stops on the first pawn met (included), as the king attacker scans walk.
+	uint64_t attacks[64];
+	uint64_t pawn_rays[64];
+	// Squares controlled by the pawns of each side (index = player, 1 = White)
+	uint64_t pawn_controls[2];
 	// Legal move lists of each side (index = player, 1 = White) for this position,
 	// filled on first use by the check and queen safety terms (count -1 = not yet)
 	mutable Move side_moves[2][max_moves];
@@ -914,7 +921,13 @@ public:
 	// (pure function of the position; replaces the old Board-cached getters).
 	void compute_piece_controls(SquareMap& white_out, SquareMap& black_out) const;
 
-	// Computes all four evaluation control maps at once (pieces + pawns).
+	// Same maps as compute_piece_controls, built from the bitboards: only valid when they
+	// match _array (not for callers that patch _array in place). WithAttacks also fills the
+	// per-square attacks and pawn_rays bitboards of EvalControls.
+	template <bool WithAttacks>
+	void compute_piece_controls_bb(SquareMap& white_out, SquareMap& black_out, uint64_t* attacks_out, uint64_t* pawn_rays_out) const;
+
+	// Computes all evaluation control maps at once (pieces + pawns) and the attack bitboards.
 	void compute_eval_controls(EvalControls& out) const;
 
 	// Computes the pawn-control map of one side (pure function of the position).
@@ -990,10 +1003,10 @@ public:
 	int get_open_files_on_opponent_king(bool color);
 
 	// Returns a value matching the pieces attacking the opposing king
-	int get_king_attackers(bool color);
+	int get_king_attackers(bool color, const EvalControls& ctx);
 
 	// Returns a value matching the pieces defending the king
-	int get_king_defenders(bool color);
+	int get_king_defenders(bool color, const EvalControls& ctx);
 
 	// Returns a bonus matching the pawn storm on the opposing king on a given file
 	int get_pawn_storm_at_col(bool color, uint8_t king_row, uint8_t king_col) const;

@@ -7993,3 +7993,76 @@ TEST(GraphGame, RefreshPropagatesExactValue) {
     EXPECT_EQ(b._deep_evaluation._value, 100);
     root._children.clear(); // the children live on the stack: no recycling through the root
 }
+
+// ============================================================================
+// Shared evaluation attack maps: the terms built on them must stay bit-identical
+// ============================================================================
+
+// FNV-1a checksum of the terms rebuilt on the shared attack bitboards (control maps,
+// short-term mobility, king attackers and defenders, sort_moves order) over the positions
+// of fixed-seed random playouts. The mailbox implementation (commit 259a025) gave the same
+// sequence of values, full evaluation included: a semantic drift of these terms changes
+// the checksum. The bitboard control maps are also compared square by square with the
+// mailbox compute_piece_controls, kept for the callers that patch _array in place.
+TEST(EvalMaps, TermsMatchGolden) {
+    static const char* starts[] = {
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "r1bq1rk1/pp2npp1/2n1p3/2ppP1NQ/3P4/P1P5/2P2PPP/R1B1K2R b KQ - 3 3",
+        "2k2r2/ppp3pp/1bp1b3/8/4Pp1q/1N1B1Pn1/PP3RPP/R2QB1K1 w - - 8 6",
+        "r1b1r2k/pp3pp1/2n4n/3qp3/2Np4/3B1N1P/PP3PP1/RQ2R1K1 w - - 0 17",
+        "n1n5/PPPk4/8/8/8/8/4Kppp/5N1N b - - 0 1",
+        "8/2p1k1pp/p1Qb4/3P3q/4p3/N1P1BnPb/P4P2/5R1K w - - 1 25",
+    };
+    Evaluator evaluator;
+    uint64_t h = 1469598103934665603ULL;
+    auto mix = [&](int64_t v) { h ^= static_cast<uint64_t>(v); h *= 1099511628211ULL; };
+    uint64_t rng = 0x9E3779B97F4A7C15ULL;
+    auto next = [&]() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; };
+    int positions = 0;
+    int mismatches = 0;
+
+    for (const char* fen : starts) {
+        for (int game = 0; game < 8; game++) {
+            Board b;
+            b.from_fen(fen);
+            for (int ply = 0; ply < 80; ply++) {
+                EvalControls ctx;
+                b.compute_eval_controls(ctx);
+                for (int r = 0; r < 8; r++)
+                    for (int c = 0; c < 8; c++) {
+                        mix(ctx.white._array[r][c]);
+                        mix(ctx.black._array[r][c]);
+                        mix(ctx.white_pawns._array[r][c]);
+                        mix(ctx.black_pawns._array[r][c]);
+                    }
+                mix(b.get_short_term_piece_mobility(ctx));
+                mix(b.get_king_attackers(true, ctx));
+                mix(b.get_king_attackers(false, ctx));
+                mix(b.get_king_defenders(true, ctx));
+                mix(b.get_king_defenders(false, ctx));
+                SquareMap white_mailbox, black_mailbox;
+                b.compute_piece_controls(white_mailbox, black_mailbox);
+                if (memcmp(&white_mailbox, &ctx.white, sizeof(SquareMap)) || memcmp(&black_mailbox, &ctx.black, sizeof(SquareMap)))
+                    mismatches++;
+                // Sets the game advancement read by sort_moves, as in the search
+                Evaluation ev;
+                b.evaluate(&ev, &evaluator, false, nullptr, false);
+                positions++;
+
+                b.get_moves();
+                if (b._got_moves == 0)
+                    break;
+                b.sort_moves();
+                for (int m = 0; m < b._got_moves; m++)
+                    mix(b._moves[m].start_row * 512 + b._moves[m].start_col * 64 + b._moves[m].end_row * 8 + b._moves[m].end_col);
+                const Move mv = b._moves[next() % b._got_moves];
+                b.make_move(mv);
+            }
+        }
+    }
+    cout << "  EvalMaps: positions=" << positions << " checksum=" << std::hex << h << std::dec << endl;
+    EXPECT_EQ(positions, 4289);
+    EXPECT_EQ(mismatches, 0);
+    EXPECT_EQ(h, 0xf2b9e56a173a710cULL);
+}

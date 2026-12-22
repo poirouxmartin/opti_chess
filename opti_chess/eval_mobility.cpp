@@ -1,4 +1,5 @@
 #include "board.h"
+#include "attacks.h"
 #include "gui.h"
 #include "useful_functions.h"
 #include "zobrist.h"
@@ -440,12 +441,97 @@ void Board::compute_piece_controls(SquareMap& white_out, SquareMap& black_out) c
 	}
 }
 
-// Computes all four evaluation control maps at once (pieces + pawns).
+// Bitboard version of compute_piece_controls (same counts as add_piece_controls): sliders
+// see through friendly sliders of the same line type (batteries), as in the mailbox walk.
+template <bool WithAttacks>
+void Board::compute_piece_controls_bb(SquareMap& white_out, SquareMap& black_out, uint64_t* attacks_out, uint64_t* pawn_rays_out) const
+{
+	using attacks::ATTACKS;
+	white_out = SquareMap();
+	black_out = SquareMap();
+
+	const uint64_t occ = _occupancies[2];
+	const uint64_t pawns = _bitboards[w_pawn] | _bitboards[b_pawn];
+	const uint64_t diag_sliders[2] = { _bitboards[b_bishop] | _bitboards[b_queen], _bitboards[w_bishop] | _bitboards[w_queen] };
+	const uint64_t rect_sliders[2] = { _bitboards[b_rook] | _bitboards[b_queen], _bitboards[w_rook] | _bitboards[w_queen] };
+
+	uint64_t pieces = occ;
+	while (pieces) {
+		const int sq = pop_lsb(pieces);
+		const uint8_t piece = _array[sq >> 3][sq & 7];
+		if (piece == none) {
+			// Occupancy out of sync with _array: no attacks, as the mailbox walks
+			if constexpr (WithAttacks)
+				attacks_out[sq] = pawn_rays_out[sq] = 0;
+			continue;
+		}
+		const int white = is_white(piece) ? 1 : 0;
+		uint64_t controls = 0;
+		uint64_t standard = 0;	// stopping on the first piece
+		uint64_t to_pawn = 0;	// stopping on the first pawn
+		switch (piece_type(piece)) {
+		case 1: controls = standard = ATTACKS.pawn[white ? 0 : 1][sq]; break;
+		case 2: controls = standard = ATTACKS.knight[sq]; break;
+		case 6: controls = standard = ATTACKS.king[sq]; break;
+		case 3:
+			controls = attacks::diag_attacks(sq, occ & ~diag_sliders[white]);
+			if constexpr (WithAttacks) {
+				standard = (controls & diag_sliders[white]) ? attacks::diag_attacks(sq, occ) : controls;
+				to_pawn = attacks::diag_attacks(sq, pawns);
+			}
+			break;
+		case 4:
+			controls = attacks::rect_attacks(sq, occ & ~rect_sliders[white]);
+			if constexpr (WithAttacks) {
+				standard = (controls & rect_sliders[white]) ? attacks::rect_attacks(sq, occ) : controls;
+				to_pawn = attacks::rect_attacks(sq, pawns);
+			}
+			break;
+		default: {
+			const uint64_t diag = attacks::diag_attacks(sq, occ & ~diag_sliders[white]);
+			const uint64_t rect = attacks::rect_attacks(sq, occ & ~rect_sliders[white]);
+			controls = diag | rect;
+			if constexpr (WithAttacks) {
+				standard = ((diag & diag_sliders[white]) ? attacks::diag_attacks(sq, occ) : diag)
+					| ((rect & rect_sliders[white]) ? attacks::rect_attacks(sq, occ) : rect);
+				to_pawn = attacks::diag_attacks(sq, pawns) | attacks::rect_attacks(sq, pawns);
+			}
+			break;
+		}
+		}
+		if constexpr (WithAttacks) {
+			attacks_out[sq] = standard;
+			pawn_rays_out[sq] = to_pawn;
+		}
+		int* map = &(white ? white_out : black_out)._array[0][0];
+		while (controls)
+			map[pop_lsb(controls)]++;
+	}
+}
+
+template void Board::compute_piece_controls_bb<true>(SquareMap&, SquareMap&, uint64_t*, uint64_t*) const;
+template void Board::compute_piece_controls_bb<false>(SquareMap&, SquareMap&, uint64_t*, uint64_t*) const;
+
+// Computes all evaluation control maps at once (pieces + pawns) and the attack bitboards
+// shared by mobility and the king attacker/defender terms.
 void Board::compute_eval_controls(EvalControls& out) const
 {
-	compute_piece_controls(out.white, out.black);
-	compute_pawn_controls_map(_array, true, out.white_pawns);
-	compute_pawn_controls_map(_array, false, out.black_pawns);
+	compute_piece_controls_bb<true>(out.white, out.black, out.attacks, out.pawn_rays);
+
+	// Pawns on ranks 2 to 7 only, as compute_pawn_controls_map
+	constexpr uint64_t inner_ranks = 0x00FFFFFFFFFFFF00ULL;
+	constexpr uint64_t file_a = 0x0101010101010101ULL;
+	constexpr uint64_t file_h = 0x8080808080808080ULL;
+	const uint64_t wp = _bitboards[w_pawn] & inner_ranks;
+	const uint64_t bp = _bitboards[b_pawn] & inner_ranks;
+	out.pawn_controls[1] = ((wp & ~file_a) << 7) | ((wp & ~file_h) << 9);
+	out.pawn_controls[0] = ((bp & ~file_a) >> 9) | ((bp & ~file_h) >> 7);
+	out.white_pawns = SquareMap();
+	out.black_pawns = SquareMap();
+	for (uint64_t c = out.pawn_controls[1]; c; )
+		(&out.white_pawns._array[0][0])[pop_lsb(c)] = 1;
+	for (uint64_t c = out.pawn_controls[0]; c; )
+		(&out.black_pawns._array[0][0])[pop_lsb(c)] = 1;
 }
 
 // Adds the control of one piece to a map
@@ -872,10 +958,6 @@ int Board::get_short_term_piece_mobility(const EvalControls& ctx, bool display) 
 
 	static const int* real_mobilities[6] = { pawn_real_mobility, knight_real_mobility, bishop_real_mobility, rook_real_mobility, queen_real_mobility, king_real_mobility };
 
-	// Pawn control maps (threaded from the evaluate() context: computed once)
-	const SquareMap& white_pawns_controls = ctx.white_pawns;
-	const SquareMap& black_pawns_controls = ctx.black_pawns;
-
 	// Piece mobility
 	int white_mobility = 0;
 	int black_mobility = 0;
@@ -904,165 +986,22 @@ int Board::get_short_term_piece_mobility(const EvalControls& ctx, bool display) 
 			piece_mobility += row == 1 && _array[row + 1][col] == none && _array[row + 2][col] == none; // Double push
 		}
 
-			// White knight
-			if (piece == w_knight) {
-				for (uint8_t m = 0; m < 8; m++) {
-					int new_row = row + knight_directions[m][0];
-					int new_col = col + knight_directions[m][1];
+		// Black pawn
+		if (piece == b_pawn) {
+			piece_mobility = _array[row - 1][col] == none; // Single push
+			piece_mobility += col > 0 && is_white(piece_at(row - 1, col - 1)); // Capture to the left
+			piece_mobility += col < 7 && is_white(piece_at(row - 1, col + 1)); // Capture to the right
+			piece_mobility += row == 6 && _array[row - 1][col] == none && _array[row - 2][col] == none; // Double push
+		}
 
-					if (is_in(new_row, 0, 7) && is_in(new_col, 0, 7) && !is_white(_array[new_row][new_col]) && !black_pawns_controls._array[new_row][new_col]) {
-						piece_mobility++;
-					}
-				}
-			}
-
-			// White straight-line slider
-			if (is_rectilinear(piece) && is_white(piece)) {
-				for (uint8_t m = 0; m < 4; m++) {
-					int d_row = rect_directions[m][0];
-					int d_col = rect_directions[m][1];
-
-					int new_row = row + d_row;
-					int new_col = col + d_col;
-
-					while (is_in(new_row, 0, 7) && is_in(new_col, 0, 7)) {
-						uint8_t p = piece_at(new_row, new_col);
-						
-						if (!is_white(p) && !black_pawns_controls._array[new_row][new_col]) {
-							piece_mobility++;
-						}
-
-						if (p != none) {
-							break;
-						}
-
-						new_row += d_row;
-						new_col += d_col;
-					}
-				}
-			}
-
-			// White diagonal slider
-			if (is_diagonal(piece) && is_white(piece)) {
-				for (uint8_t m = 0; m < 4; m++) {
-					int d_row = diag_directions[m][0];
-					int d_col = diag_directions[m][1];
-
-					int new_row = row + d_row;
-					int new_col = col + d_col;
-
-					while (is_in(new_row, 0, 7) && is_in(new_col, 0, 7)) {
-						uint8_t p = piece_at(new_row, new_col);
-
-						if (!is_white(p) && !black_pawns_controls._array[new_row][new_col]) {
-							piece_mobility++;
-						}
-
-						if (p != none) {
-							break;
-						}
-
-						new_row += d_row;
-						new_col += d_col;
-					}
-				}
-			}
-
-			// White king
-			if (piece == w_king) {
-				for (uint8_t m = 0; m < 8; m++) {
-					int new_row = row + all_directions[m][0];
-					int new_col = col + all_directions[m][1];
-
-					if (is_in(new_row, 0, 7) && is_in(new_col, 0, 7) && !is_white(_array[new_row][new_col]) && !black_pawns_controls._array[new_row][new_col]) {
-						piece_mobility++;
-					}
-				}
-			}
-
-			// Black pawn
-			if (piece == b_pawn) {
-				piece_mobility = _array[row - 1][col] == none; // Single push
-				piece_mobility += col > 0 && is_white(piece_at(row - 1, col - 1)); // Capture to the left
-				piece_mobility += col < 7 && is_white(piece_at(row - 1, col + 1)); // Capture to the right
-				piece_mobility += row == 6 && _array[row - 1][col] == none && _array[row - 2][col] == none; // Double push
-			}
-
-			// Black knight
-			if (piece == b_knight) {
-				for (uint8_t m = 0; m < 8; m++) {
-					int new_row = row + knight_directions[m][0];
-					int new_col = col + knight_directions[m][1];
-
-					if (is_in(new_row, 0, 7) && is_in(new_col, 0, 7) && !is_black(_array[new_row][new_col]) && !white_pawns_controls._array[new_row][new_col]) {
-						piece_mobility++;
-					}
-				}
-			}
-
-			// Black straight-line slider
-			if (is_rectilinear(piece) && is_black(piece)) {
-				for (uint8_t m = 0; m < 4; m++) {
-					int d_row = rect_directions[m][0];
-					int d_col = rect_directions[m][1];
-
-					int new_row = row + d_row;
-					int new_col = col + d_col;
-
-					while (is_in(new_row, 0, 7) && is_in(new_col, 0, 7)) {
-						uint8_t p = piece_at(new_row, new_col);
-
-						if (!is_black(p) && !white_pawns_controls._array[new_row][new_col]) {
-							piece_mobility++;
-						}
-
-						if (p != none) {
-							break;
-						}
-
-						new_row += d_row;
-						new_col += d_col;
-					}
-				}
-			}
-
-			// Black diagonal slider
-			if (is_diagonal(piece) && is_black(piece)) {
-				for (uint8_t m = 0; m < 4; m++) {
-					int d_row = diag_directions[m][0];
-					int d_col = diag_directions[m][1];
-
-					int new_row = row + d_row;
-					int new_col = col + d_col;
-
-					while (is_in(new_row, 0, 7) && is_in(new_col, 0, 7)) {
-						uint8_t p = piece_at(new_row, new_col);
-
-						if (!is_black(p) && !white_pawns_controls._array[new_row][new_col]) {
-							piece_mobility++;
-						}
-
-						if (p != none) {
-							break;
-						}
-
-						new_row += d_row;
-						new_col += d_col;
-					}
-				}
-			}
-
-			// Black king
-			if (piece == b_king) {
-				for (uint8_t m = 0; m < 8; m++) {
-					int new_row = row + all_directions[m][0];
-					int new_col = col + all_directions[m][1];
-
-					if (is_in(new_row, 0, 7) && is_in(new_col, 0, 7) && !is_black(_array[new_row][new_col]) && !white_pawns_controls._array[new_row][new_col]) {
-						piece_mobility++;
-					}
-				}
-			}
+		// Other pieces: squares reached (the first piece met included) that hold no friendly
+		// piece and are not controlled by an enemy pawn
+		if (piece_type(piece) > 1) {
+			const bool white = is_white(piece);
+			const uint64_t own = _occupancies[white ? 0 : 1];
+			const uint64_t enemy_pawn_controls = ctx.pawn_controls[white ? 0 : 1];
+			piece_mobility = static_cast<int>(__popcnt64(ctx.attacks[sq] & ~own & ~enemy_pawn_controls));
+		}
 
 			if (display) {
 				cout << piece_name(piece) << " on " << square_name(row, col) << ", mobility: " << piece_mobility << endl;

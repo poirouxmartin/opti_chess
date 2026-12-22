@@ -521,7 +521,7 @@ bool Board::sort_moves() {
 
 	// Enemy controls (stack-local: no Board storage, TD-004 diet)
 	SquareMap white_controls, black_controls;
-	compute_piece_controls(white_controls, black_controls);
+	compute_piece_controls_bb<false>(white_controls, black_controls, nullptr, nullptr);
 	const SquareMap& opponent_controls = _player ? black_controls : white_controls;
 
 	// Static stack-local scratch array for the indices and scores.
