@@ -927,6 +927,10 @@ public:
 	template <bool WithAttacks>
 	void compute_piece_controls_bb(SquareMap& white_out, SquareMap& black_out, uint64_t* attacks_out, uint64_t* pawn_rays_out) const;
 
+	// Squares controlled by `piece` standing on sq over this board, with the rule of
+	// add_piece_controls (sliders see through friendly sliders of their line type).
+	uint64_t piece_controls_bb(int sq, uint8_t piece) const noexcept;
+
 	// Computes all evaluation control maps at once (pieces + pawns) and the attack bitboards.
 	void compute_eval_controls(EvalControls& out) const;
 

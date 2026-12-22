@@ -2266,22 +2266,12 @@ int Board::get_queen_safety(bool color, const EvalControls& ctx) const {
 			piece = promo_to_piece(move.get_promo_piece(), saved_start == w_pawn);
 		}
 
-		// Minimal _array patch for slider blocking
-		const uint8_t saved_end = b._array[move.end_row][move.end_col];
-		b._array[move.start_row][move.start_col] = none;
-		b._array[move.end_row][move.end_col] = piece;
-
-		// Look at the side's controls after the move
-		SquareMap controls;
-		add_piece_controls(&controls, move.end_row, move.end_col, piece);
-
-		// Restore _array
-		b._array[move.start_row][move.start_col] = saved_start;
-		b._array[move.end_row][move.end_col] = saved_end;
+		// Controls of the piece placed on the destination, over this (unmoved) board
+		const uint64_t controls = piece_controls_bb(move.end_row * 8 + move.end_col, piece);
 
 		// Check whether any queen is attacked
 		for (uint8_t q = 0; q < queens_count; q++) {
-			if (controls._array[queens_pos[q].row][queens_pos[q].col]) {
+			if (controls & (1ULL << (queens_pos[q].row * 8 + queens_pos[q].col))) {
 				queens_attacks_value[q] += opponent_controls._array[move.end_row][move.end_col] ? unsafe_attack_values[(piece - 1) % 6] : tempo_values[(piece - 1) % 6];
 			}
 		}

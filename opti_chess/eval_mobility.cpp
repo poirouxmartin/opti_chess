@@ -509,6 +509,26 @@ void Board::compute_piece_controls_bb(SquareMap& white_out, SquareMap& black_out
 	}
 }
 
+uint64_t Board::piece_controls_bb(const int sq, const uint8_t piece) const noexcept
+{
+	const uint64_t occ = _occupancies[2];
+	const bool white = is_white(piece);
+	switch (piece_type(piece)) {
+	case 1: return attacks::ATTACKS.pawn[white ? 0 : 1][sq];
+	case 2: return attacks::ATTACKS.knight[sq];
+	case 6: return attacks::ATTACKS.king[sq];
+	case 0: return 0;
+	default: break;
+	}
+	const uint64_t* own = _bitboards + (white ? 0 : 6);	// own[1..6] = pawn..king of the piece's side
+	uint64_t controls = 0;
+	if (piece_type(piece) != 4)
+		controls |= attacks::diag_attacks(sq, occ & ~(own[w_bishop] | own[w_queen]));
+	if (piece_type(piece) != 3)
+		controls |= attacks::rect_attacks(sq, occ & ~(own[w_rook] | own[w_queen]));
+	return controls;
+}
+
 template void Board::compute_piece_controls_bb<true>(SquareMap&, SquareMap&, uint64_t*, uint64_t*) const;
 template void Board::compute_piece_controls_bb<false>(SquareMap&, SquareMap&, uint64_t*, uint64_t*) const;
 
