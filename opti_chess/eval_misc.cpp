@@ -991,25 +991,13 @@ float Board::get_winnable(Evaluation* eval, bool color, float position_nature) c
 	// Mating potential
 	float mating_potential = 0.0f;
 
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			const uint8_t p = _array[row][col];
-
-			// If the square is empty
-			if (p == none)
-				continue;
-
-			if (is_white(p) == color) {
-				if (p == (color ? w_pawn : b_pawn))
-					pawns_count++;
-
-				if (p == (color ? w_queen : b_queen)) {
-					pawns_count += 2;
-				}
-
-				mating_potential += mating_potentials[_array[row][col] - (color ? 1 : 7)];
-			}
-		}
+	// Side's pieces in square order (the float sum keeps the order of a board scan);
+	// a queen counts as two pawns
+	const uint64_t* own = _bitboards + (color ? 0 : 6);	// own[1..6] = pawn..king of the side
+	pawns_count = static_cast<uint8_t>(__popcnt64(own[w_pawn]) + 2 * __popcnt64(own[w_queen]));
+	for (uint64_t pieces = _occupancies[color ? 0 : 1]; pieces; ) {
+		const int sq = pop_lsb(pieces);
+		mating_potential += mating_potentials[_array[sq >> 3][sq & 7] - (color ? 1 : 7)];
 	}
 
 	bool can_mate = mating_potential >= 1.0f;
@@ -1081,34 +1069,16 @@ float Board::get_winnable(Evaluation* eval, bool color, float position_nature) c
 	int light_black_bishops = 0;
 	int dark_black_bishops = 0;
 
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			const uint8_t p = _array[row][col];
-
-			// If the square is empty
-			if (p == none)
-				continue;
-
-			if (is_white(p)) {
-				white_pieces[p - 1]++;
-				if (p == w_bishop) {
-					if ((row + col) % 2 == 0)
-						light_white_bishops++;
-					else
-						dark_white_bishops++;
-				}
-			}
-			else {
-				black_pieces[p - 7]++;
-				if (p == b_bishop) {
-					if ((row + col) % 2 == 0)
-						light_black_bishops++;
-					else
-						dark_black_bishops++;
-				}
-			}
-		}
+	// Squares with an even row + column
+	constexpr uint64_t light_squares = 0xAA55AA55AA55AA55ULL;
+	for (int type = 0; type < 6; type++) {
+		white_pieces[type] = static_cast<uint8_t>(__popcnt64(_bitboards[w_pawn + type]));
+		black_pieces[type] = static_cast<uint8_t>(__popcnt64(_bitboards[b_pawn + type]));
 	}
+	light_white_bishops = static_cast<int>(__popcnt64(_bitboards[w_bishop] & light_squares));
+	dark_white_bishops = static_cast<int>(__popcnt64(_bitboards[w_bishop] & ~light_squares));
+	light_black_bishops = static_cast<int>(__popcnt64(_bitboards[b_bishop] & light_squares));
+	dark_black_bishops = static_cast<int>(__popcnt64(_bitboards[b_bishop] & ~light_squares));
 
 	// Are we in an opposite-coloured bishop situation, and if so how many such pairs? Should almost never happen
 	int opposite_bishops = (light_white_bishops * dark_white_bishops == 0 && light_black_bishops * dark_black_bishops == 0 &&
