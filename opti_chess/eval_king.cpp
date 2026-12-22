@@ -2221,12 +2221,11 @@ int Board::get_queen_safety(bool color, const EvalControls& ctx) const {
 
 	const SquareMap& opponent_controls = color ? ctx.white : ctx.black;
 
-	// Count the number of moves attacking the queen
-	// Instead of copying the full Board per move, patch _array in place
+	// Count the number of moves attacking the queen (controls read on the unmoved board)
 	for (uint8_t m = 0; m < b._got_moves; m++) {
 		Move& move = b._moves[m];
 
-		// A destination that reaches no queen on any board adds nothing: skip the patch and the map
+		// A destination that reaches no queen on any board adds nothing
 		if (!(square_reach_mask(move.end_row * 8 + move.end_col) & queens_mask))
 			continue;
 

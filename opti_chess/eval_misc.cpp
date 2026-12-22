@@ -267,68 +267,66 @@ int Board::get_fianchetto_value() const
 	constexpr int base_fianchetto_squares = 1;
 
 	for (uint64_t bishops = _bitboards[w_bishop] | _bitboards[b_bishop]; bishops; ) {
-		{
-			const int sq = pop_lsb(bishops);
-			const int row = sq >> 3;
-			const int col = sq & 7;
+		const int sq = pop_lsb(bishops);
+		const int row = sq >> 3;
+		const int col = sq & 7;
 
-			// Piece
-			const uint8_t piece = _array[row][col];
+		// Piece
+		const uint8_t piece = _array[row][col];
 
-			// If the bishop is off the long diagonal
-			if (row != col && row + col != 7)
-				continue;
+		// If the bishop is off the long diagonal
+		if (row != col && row + col != 7)
+			continue;
 
-			int current_row = row, current_col = col;
+		int current_row = row, current_col = col;
 
-			// Assume the bishop is not in the centre of the board
-			if (min(current_row, 7 - current_row) > 2)
-				continue;
+		// Assume the bishop is not in the centre of the board
+		if (min(current_row, 7 - current_row) > 2)
+			continue;
 
-			// Which of the two diagonals is the bishop on?
-			bool diagonal = row == col;
+		// Which of the two diagonals is the bishop on?
+		bool diagonal = row == col;
 
-			// Direction of the diagonal
-			int d_row = 1;
-			int d_col = diagonal ? 1 : -1;
+		// Direction of the diagonal
+		int d_row = 1;
+		int d_col = diagonal ? 1 : -1;
 
-			bool piece_color = piece < 7;
+		bool piece_color = piece < 7;
 
-			// Remove the base value of the fianchetto
-			piece_color ? fianchetti -= base_fianchetto_squares : fianchetti += base_fianchetto_squares;
+		// Remove the base value of the fianchetto
+		piece_color ? fianchetti -= base_fianchetto_squares : fianchetti += base_fianchetto_squares;
 
-			// Count the squares along the diagonal, stopping at the first pawn
+		// Count the squares along the diagonal, stopping at the first pawn
 
-			// Upwards
-			for (int k = current_row + d_row; k < 8; k += d_row) {
-				current_row = k;
-				current_col += d_col;
-				
-				// Stop on a pawn
-				if (_array[current_row][current_col] % 6 == w_pawn)
-					break;
+		// Upwards
+		for (int k = current_row + d_row; k < 8; k += d_row) {
+			current_row = k;
+			current_col += d_col;
+			
+			// Stop on a pawn
+			if (_array[current_row][current_col] % 6 == w_pawn)
+				break;
 
-				//cout << current_row << ", " << current_col << ": " << square_name(current_row, current_col) << " ";
+			//cout << current_row << ", " << current_col << ": " << square_name(current_row, current_col) << " ";
 
-				piece_color ? fianchetti++ : fianchetti--;
-			}
+			piece_color ? fianchetti++ : fianchetti--;
+		}
 
-			// Downwards
-			current_row = row;
-			current_col = col;
+		// Downwards
+		current_row = row;
+		current_col = col;
 
-			for (int k = current_row - d_row; k >= 0; k -= d_row) {
-				current_row = k;
-				current_col -= d_col;
+		for (int k = current_row - d_row; k >= 0; k -= d_row) {
+			current_row = k;
+			current_col -= d_col;
 
-				// Stop on a pawn
-				if (_array[current_row][current_col] % 6 == w_pawn)
-					break;
+			// Stop on a pawn
+			if (_array[current_row][current_col] % 6 == w_pawn)
+				break;
 
-				//cout << current_row << ", " << current_col << ": " << square_name(current_row, current_col) << " ";
+			//cout << current_row << ", " << current_col << ": " << square_name(current_row, current_col) << " ";
 
-				piece_color ? fianchetti++ : fianchetti--;
-			}
+			piece_color ? fianchetti++ : fianchetti--;
 		}
 	}
 
