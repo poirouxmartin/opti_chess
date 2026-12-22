@@ -8143,7 +8143,7 @@ TEST(EvalIdentity, RewrittenTermsGolden) {
         "8/2p1k1pp/p1Qb4/3P3q/4p3/N1P1BnPb/P4P2/5R1K w - - 1 25",
         "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1",
         "4r1k1/1p3ppp/p1p5/3r4/3P4/2P1R1P1/PP3P1P/4R1K1 w - - 0 25",
-        "4k3/1P6/8/8/8/8/4q3/4K3 w - - 0 1",
+        "4k3/1P6/8/8/8/8/q7/4K3 w - - 0 1",
         "3qk3/2P5/8/8/QQ6/8/8/4K3 b - - 0 1",
     };
     Evaluator evaluator;
@@ -8194,5 +8194,5 @@ TEST(EvalIdentity, RewrittenTermsGolden) {
     }
     cout << "  EvalTerms: positions=" << positions << " checksum=" << std::hex << h << std::dec << endl;
     EXPECT_EQ(positions, 7426);
-    EXPECT_EQ(h, 0x83d3074eed5f1719ULL);
+    EXPECT_EQ(h, 0xa7e764d9d166ef7bULL);
 }
