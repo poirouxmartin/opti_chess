@@ -1,4 +1,5 @@
 #include "board.h"
+#include "attacks.h"
 #include "gui.h"
 #include "useful_functions.h"
 #include "windows_tests.h"
@@ -1164,176 +1165,64 @@ SquareMap Board::get_all_blocked_pieces(bool color, const SquareMap& opponent_co
 	//}
 
 
-	SquareMap blocked_pieces;
-
+	// Fixed point over the friendly pieces, in square order, with the states updated in place:
+	// a piece is freed (unblocked) when it can step onto a square that is not friendly or
+	// holds a piece already freed (sliders and the king look at adjacent squares only, the
+	// king also avoids squares the opponent controls; a pawn needs a free square ahead or a
+	// capture). Passes repeat while one frees a piece and another stays blocked.
+	const uint64_t own = _occupancies[color ? 0 : 1];
+	const uint64_t enemy = _occupancies[color ? 1 : 0];
+	uint64_t freed = 0;
+	uint64_t blocked = 0;
 	bool update = true;
-
 	while (update) {
-		update = get_blocked_and_unblocked_pieces(blocked_pieces, color, opponent_controls);
-
-		//cout << "blocked pieces for " << (color ? "white" : "black") << ":" << endl;
-		//blocked_pieces.print();
-	}
-
-	// -1 -> 0 (not considered)
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			if (blocked_pieces._array[row][col] == -1) {
-				blocked_pieces._array[row][col] = 0;
-			}
-		}
-	}
-
-	//cout << "final blocked pieces for " << (color ? "white" : "black") << ":" << endl;
-	//blocked_pieces.print();
-
-	return blocked_pieces;
-}
-
-// Returns the map of every piece currently blocked (1) and newly freed (-1)
-bool Board::get_blocked_and_unblocked_pieces(SquareMap& pieces_states, bool color, const SquareMap& opponent_controls) const {
-	
-	// Blocked pieces: pieces with no legal moves, while allowing unblocked pieces' squares
-
-	// Is at least one piece freed?
-	bool has_unblocked_pieces = false;
-	bool has_blocked_pieces = false;
-
-	// Friendly pieces only, in square order (the states are updated in place, so the order matters)
-	uint64_t own_pieces = _occupancies[color ? 0 : 1];
-	while (own_pieces) {
-		{
-			const int sq = pop_lsb(own_pieces);
-			const uint8_t row = static_cast<uint8_t>(sq >> 3);
-			const uint8_t col = sq & 7;
-			uint8_t piece = _array[row][col];
-
-			if (piece == none || pieces_states._array[row][col] == -1) {
+		bool has_unblocked_pieces = false;
+		bool has_blocked_pieces = false;
+		uint64_t pieces = own & ~freed;
+		while (pieces) {
+			const int sq = pop_lsb(pieces);
+			const uint8_t piece = _array[sq >> 3][sq & 7];
+			if (piece == none)
 				continue;
-			}
-
-			// Pawn
+			bool is_free;
 			if (is_pawn(piece)) {
-				int forward_row = row + (color ? 1 : -1);
-
-				// If the pawn is blocked
-				if ((_array[forward_row][col] != none && pieces_states._array[forward_row][col] != -1) && !(col > 0 && is_enemy(_array[forward_row][col - 1], color)) && !(col < 7 && is_enemy(_array[forward_row][col + 1], color))) {
-					pieces_states._array[row][col] = 1;
-					has_blocked_pieces = true;
-				}
-				else {
-					pieces_states._array[row][col] = -1;
-					has_unblocked_pieces = true;
-				}
+				const uint64_t ahead = 1ULL << (sq + (color ? 8 : -8));
+				is_free = !((_occupancies[2] & ahead) && !(freed & ahead)) || (attacks::ATTACKS.pawn[color ? 0 : 1][sq] & enemy);
 			}
-
-			// Knight
-			else if (is_knight(piece)) {
-				pieces_states._array[row][col] = 1;
-
-				for (uint8_t m = 0; m < 8; m++) {
-					int new_row = row + knight_directions[m][0];
-					int new_col = col + knight_directions[m][1];
-
-					if (is_in(new_row, 0, 7) && is_in(new_col, 0, 7) && (!is_ally(_array[new_row][new_col], color) || pieces_states._array[new_row][new_col] == -1)) {
-						pieces_states._array[row][col] = -1;
-						has_unblocked_pieces = true;
-						break;
+			else {
+				uint64_t targets = attacks::ATTACKS.king[sq];
+				if (is_knight(piece))
+					targets = attacks::ATTACKS.knight[sq];
+				else if (is_bishop(piece))
+					targets &= attacks::ATTACKS.diag_lines[sq];
+				else if (is_rook(piece))
+					targets &= attacks::ATTACKS.rect_lines[sq];
+				else if (is_king(piece))
+					for (uint64_t t = targets; t; ) {
+						const int s2 = pop_lsb(t);
+						if ((&opponent_controls._array[0][0])[s2])
+							targets &= ~(1ULL << s2);
 					}
-				}
-
-				if (!has_blocked_pieces && pieces_states._array[row][col] == 1) {
-					has_blocked_pieces = true;
-				}
+				is_free = (targets & (~own | freed)) != 0;
 			}
-
-			// Bishop
-			else if (is_bishop(piece)) {
-				pieces_states._array[row][col] = 1;
-
-				for (uint8_t m = 0; m < 4; m++) {
-					int new_row = row + diag_directions[m][0];
-					int new_col = col + diag_directions[m][1];
-
-					if (is_in(new_row, 0, 7) && is_in(new_col, 0, 7) && (!is_ally(_array[new_row][new_col], color) || pieces_states._array[new_row][new_col] == -1)) {
-						pieces_states._array[row][col] = -1;
-						has_unblocked_pieces = true;
-						break;
-					}
-				}
-
-
-				if (!has_blocked_pieces && pieces_states._array[row][col] == 1) {
-					has_blocked_pieces = true;
-				}
+			const uint64_t bit = 1ULL << sq;
+			if (is_free) {
+				freed |= bit;
+				blocked &= ~bit;
+				has_unblocked_pieces = true;
 			}
-
-			// Rook
-			else if (is_rook(piece)) {
-				pieces_states._array[row][col] = 1;
-
-				for (uint8_t m = 0; m < 4; m++) {
-					int new_row = row + rect_directions[m][0];
-					int new_col = col + rect_directions[m][1];
-
-					if (is_in(new_row, 0, 7) && is_in(new_col, 0, 7) && (!is_ally(_array[new_row][new_col], color) || pieces_states._array[new_row][new_col] == -1)) {
-						pieces_states._array[row][col] = -1;
-						has_unblocked_pieces = true;
-						break;
-					}
-				}
-
-
-				if (!has_blocked_pieces && pieces_states._array[row][col] == 1) {
-					has_blocked_pieces = true;
-				}
-			}
-
-			// Queen
-			else if (is_queen(piece)) {
-				pieces_states._array[row][col] = 1;
-
-				for (uint8_t m = 0; m < 8; m++) {
-					int new_row = row + all_directions[m][0];
-					int new_col = col + all_directions[m][1];
-
-					if (is_in(new_row, 0, 7) && is_in(new_col, 0, 7) && (!is_ally(_array[new_row][new_col], color) || pieces_states._array[new_row][new_col] == -1)) {
-						pieces_states._array[row][col] = -1;
-						has_unblocked_pieces = true;
-						break;
-					}
-				}
-
-
-				if (!has_blocked_pieces && pieces_states._array[row][col] == 1) {
-					has_blocked_pieces = true;
-				}
-			}
-
-			// King
-			else if (is_king(piece)) {
-				pieces_states._array[row][col] = 1;
-
-				for (uint8_t m = 0; m < 8; m++) {
-
-					int new_row = row + all_directions[m][0];
-					int new_col = col + all_directions[m][1];
-
-					if (is_in(new_row, 0, 7) && is_in(new_col, 0, 7) && (!is_ally(_array[new_row][new_col], color) || pieces_states._array[new_row][new_col] == -1) && !opponent_controls._array[new_row][new_col]) {
-						pieces_states._array[row][col] = -1;
-						has_unblocked_pieces = true;
-						break;
-					}
-				}
-
-				if (!has_blocked_pieces && pieces_states._array[row][col] == 1) {
-					has_blocked_pieces = true;
-				}
+			else {
+				blocked |= bit;
+				has_blocked_pieces = true;
 			}
 		}
+		update = has_unblocked_pieces && has_blocked_pieces;
 	}
 
-	return has_unblocked_pieces && has_blocked_pieces;
+	SquareMap blocked_pieces;
+	for (uint64_t b = blocked; b; )
+		(&blocked_pieces._array[0][0])[pop_lsb(b)] = 1;
+	return blocked_pieces;
 }
 
 // Computes the pawn-control map of one side into caller-owned storage.
