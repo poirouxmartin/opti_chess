@@ -25,7 +25,7 @@
 #include <iomanip>
 #include <vector>
 #include <memory>
-float Board::get_attacks_and_defenses() const
+float Board::get_attacks_and_defenses(const EvalControls& ctx) const
 {
 	// TODO: revisit, to model real threats more faithfully
 	// FIXME: penalty for unprotected pieces?
@@ -74,302 +74,27 @@ float Board::get_attacks_and_defenses() const
 
 	// TODO: replace the ifs with &&
 
+	// Pieces hit by each piece: its attack bitboard from the evaluation context (first piece
+	// met on each line included) over the occupancy; enemy pieces are attacked, friendly ones
+	// defended
 	uint64_t occ = _occupancies[2];
 	while (occ) {
 		const int sq = pop_lsb(occ);
-		const int row = sq >> 3;
-		const int col = sq & 7;
-
-		// Piece on the square
-		const uint8_t p = _array[row][col];
-
-		switch (p) {
-			// White pawn
-			case w_pawn:
-					if (col > 0) {
-						// Up-left square of the white pawn
-						uint8_t new_row = static_cast<uint8_t>(row + 1);
-						uint8_t new_col = static_cast<uint8_t>(col - 1);
-						uint8_t p2 = _array[new_row][new_col];
-
-						if (is_black(p2))
-							attacks_white[new_row][new_col] += attacks_array[0][p2 - 7];
-						else if (is_white(p2))
-							defenses_white[new_row][new_col] += defenses_array[0][p2 - 1];
-					}
-					if (col < 7) {
-						// Up-right square of the white pawn
-						uint8_t new_row = static_cast<uint8_t>(row + 1);
-						uint8_t new_col = static_cast<uint8_t>(col + 1);
-						uint8_t p2 = _array[new_row][new_col];
-
-						if (is_black(p2))
-							attacks_white[new_row][new_col] += attacks_array[0][p2 - 7];
-						else if (is_white(p2))
-							defenses_white[new_row][new_col] += defenses_array[0][p2 - 1];
-					}
-
-					break;
-
-				// White knight
-				case w_knight:
-					for (int k = 0; k < 8; k++) {
-						uint8_t new_row = static_cast<uint8_t>(row + knight_directions[k][0]);
-						uint8_t new_col = static_cast<uint8_t>(col + knight_directions[k][1]);
-
-						if (is_in_fast(new_row, 0, 7) && is_in_fast(new_col, 0, 7)) {
-							uint8_t p2 = _array[new_row][new_col];
-
-							if (is_black(p2))
-								attacks_white[new_row][new_col] += attacks_array[1][p2 - 7];
-							else if (is_white(p2))
-								defenses_white[new_row][new_col] += defenses_array[1][p2 - 1];
-						}
-					}
-
-					break;
-
-				// White bishop
-				case w_bishop:
-					for (uint8_t k = 0; k < 4; k++) {
-						const uint8_t d_row = diag_directions[k][0];
-						const uint8_t d_col = diag_directions[k][1];
-						uint8_t new_row = static_cast<uint8_t>(row + d_row);
-						uint8_t new_col = static_cast<uint8_t>(col + d_col);
-
-						while (new_row >= 0 && new_row < 8 && new_col >= 0 && new_col < 8) {
-							const uint8_t p2 = _array[new_row][new_col];
-
-							if (is_black(p2))
-								attacks_white[new_row][new_col] += attacks_array[2][p2 - 7];
-							else if (is_white(p2))
-								defenses_white[new_row][new_col] += defenses_array[2][p2 - 1];
-
-							// Stop on any piece
-							if (p2 != none)
-								break;
-
-							new_row += d_row;
-							new_col += d_col;
-						}
-					}
-
-					break;
-
-				// White rook
-				case w_rook:
-					for (uint8_t k = 0; k < 4; k++) {
-						const uint8_t d_row = rect_directions[k][0];
-						const uint8_t d_col = rect_directions[k][1];
-						uint8_t new_row = static_cast<uint8_t>(row + d_row);
-						uint8_t new_col = static_cast<uint8_t>(col + d_col);
-
-						while (new_row >= 0 && new_row < 8 && new_col >= 0 && new_col < 8) {
-							const uint8_t p2 = _array[new_row][new_col];
-
-							if (is_black(p2))
-								attacks_white[new_row][new_col] += attacks_array[3][p2 - 7];
-							else if (is_white(p2))
-								defenses_white[new_row][new_col] += defenses_array[3][p2 - 1];
-
-							// Stop on any piece
-							if (p2 != none)
-								break;
-
-							new_row += d_row;
-							new_col += d_col;
-						}
-					}
-					break;
-
-				// White queen
-				case w_queen:
-					for (uint8_t k = 0; k < 8; k++) {
-						const uint8_t d_row = all_directions[k][0];
-						const uint8_t d_col = all_directions[k][1];
-						uint8_t new_row = static_cast<uint8_t>(row + d_row);
-						uint8_t new_col = static_cast<uint8_t>(col + d_col);
-
-						while (new_row >= 0 && new_row < 8 && new_col >= 0 && new_col < 8) {
-							const uint8_t p2 = _array[new_row][new_col];
-
-							if (is_black(p2))
-								attacks_white[new_row][new_col] += attacks_array[4][p2 - 7];
-							else if (is_white(p2))
-								defenses_white[new_row][new_col] += defenses_array[4][p2 - 1];
-
-							// Stop on any piece
-							if (p2 != none)
-								break;
-
-							new_row += d_row;
-							new_col += d_col;
-						}
-					}
-
-					break;
-
-				// White king
-				case w_king:
-					for (uint8_t k = 0; k < 8; k++) {
-						uint8_t new_row = static_cast<uint8_t>(row + all_directions[k][0]);
-						uint8_t new_col = static_cast<uint8_t>(col + all_directions[k][1]);
-
-						if (is_in_fast(new_row, 0, 7) && is_in_fast(new_col, 0, 7)) {
-							uint8_t p2 = _array[new_row][new_col];
-
-							if (is_black(p2))
-								attacks_white[new_row][new_col] += attacks_array[5][p2 - 7];
-							else if (is_white(p2))
-								defenses_white[new_row][new_col] += defenses_array[5][p2 - 1];
-						}
-					}
-
-					break;
-
-				// Black pawn
-				case b_pawn:
-					if (col > 0) {
-						// Down-left square of the black pawn
-						uint8_t new_row = static_cast<uint8_t>(row - 1);
-						uint8_t new_col = static_cast<uint8_t>(col - 1);
-						uint8_t p2 = _array[new_row][new_col];
-
-						if (is_white(p2))
-							attacks_black[new_row][new_col] += attacks_array[0][p2 - 1];
-						else if (is_black(p2))
-							defenses_black[new_row][new_col] += defenses_array[0][p2 - 7];
-					}
-					if (col < 7) {
-						// Down-right square of the black pawn
-						uint8_t new_row = static_cast<uint8_t>(row - 1);
-						uint8_t new_col = static_cast<uint8_t>(col + 1);
-						uint8_t p2 = _array[new_row][new_col];
-
-						if (is_white(p2))
-							attacks_black[new_row][new_col] += attacks_array[0][p2 - 1];
-						else if (is_black(p2))
-							defenses_black[new_row][new_col] += defenses_array[0][p2 - 7];
-					}
-
-					break;
-			
-				// Black knight
-				case b_knight:
-					for (int k = 0; k < 8; k++) {
-						uint8_t new_row = static_cast<uint8_t>(row + knight_directions[k][0]);
-						uint8_t new_col = static_cast<uint8_t>(col + knight_directions[k][1]);
-
-						if (is_in_fast(new_row, 0, 7) && is_in_fast(new_col, 0, 7)) {
-							uint8_t p2 = _array[new_row][new_col];
-
-							if (is_white(p2))
-								attacks_black[new_row][new_col] += attacks_array[1][p2 - 1];
-							else if (is_black(p2))
-								defenses_black[new_row][new_col] += defenses_array[1][p2 - 7];
-						}
-					}
-
-					break;
-
-				// Black bishop
-				case b_bishop:
-					for (uint8_t k = 0; k < 4; k++) {
-						const uint8_t d_row = diag_directions[k][0];
-						const uint8_t d_col = diag_directions[k][1];
-						uint8_t new_row = static_cast<uint8_t>(row + d_row);
-						uint8_t new_col = static_cast<uint8_t>(col + d_col);
-
-						while (new_row >= 0 && new_row < 8 && new_col >= 0 && new_col < 8) {
-							const uint8_t p2 = _array[new_row][new_col];
-
-							if (is_white(p2))
-								attacks_black[new_row][new_col] += attacks_array[2][p2 - 1];
-							else if (is_black(p2))
-								defenses_black[new_row][new_col] += defenses_array[2][p2 - 7];
-
-							// Stop on any piece
-							if (p2 != none)
-								break;
-
-							new_row += d_row;
-							new_col += d_col;
-						}
-					}
-
-					break;
-
-				// Black rook
-				case b_rook:
-					for (uint8_t k = 0; k < 4; k++) {
-						const uint8_t d_row = rect_directions[k][0];
-						const uint8_t d_col = rect_directions[k][1];
-						uint8_t new_row = static_cast<uint8_t>(row + d_row);
-						uint8_t new_col = static_cast<uint8_t>(col + d_col);
-
-						while (new_row >= 0 && new_row < 8 && new_col >= 0 && new_col < 8) {
-							const uint8_t p2 = _array[new_row][new_col];
-
-							if (is_white(p2))
-								attacks_black[new_row][new_col] += attacks_array[3][p2 - 1];
-							else if (is_black(p2))
-								defenses_black[new_row][new_col] += defenses_array[3][p2 - 7];
-
-							// Stop on any piece
-							if (p2 != none)
-								break;
-
-							new_row += d_row;
-							new_col += d_col;
-						}
-					}
-
-					break;
-
-				// Black queen
-				case b_queen:
-					for (uint8_t k = 0; k < 8; k++) {
-						const uint8_t d_row = all_directions[k][0];
-						const uint8_t d_col = all_directions[k][1];
-						uint8_t new_row = static_cast<uint8_t>(row + d_row);
-						uint8_t new_col = static_cast<uint8_t>(col + d_col);
-
-						while (new_row >= 0 && new_row < 8 && new_col >= 0 && new_col < 8) {
-							const uint8_t p2 = _array[new_row][new_col];
-
-							if (is_white(p2))
-								attacks_black[new_row][new_col] += attacks_array[4][p2 - 1];
-							else if (is_black(p2))
-								defenses_black[new_row][new_col] += defenses_array[4][p2 - 7];
-
-							// Stop on any piece
-							if (p2 != none)
-								break;
-
-							new_row += d_row;
-							new_col += d_col;
-						}
-					}
-
-					break;
-
-				// Black king
-				case b_king:
-					for (uint8_t k = 0; k < 8; k++) {
-						uint8_t new_row = static_cast<uint8_t>(row + all_directions[k][0]);
-						uint8_t new_col = static_cast<uint8_t>(col + all_directions[k][1]);
-
-						if (is_in_fast(new_row, 0, 7) && is_in_fast(new_col, 0, 7)) {
-							uint8_t p2 = _array[new_row][new_col];
-
-							if (is_white(p2))
-								attacks_black[new_row][new_col] += attacks_array[5][p2 - 1];
-							else if (is_black(p2))
-								defenses_black[new_row][new_col] += defenses_array[5][p2 - 7];
-						}
-					}
-
-					break;
+		const uint8_t p = _array[sq >> 3][sq & 7];
+		if (p == none)
+			continue;
+		const bool white = is_white(p);
+		const int type = (p - 1) % 6;
+		int* attacked = white ? &attacks_white[0][0] : &attacks_black[0][0];
+		int* defended = white ? &defenses_white[0][0] : &defenses_black[0][0];
+		uint64_t hit = ctx.attacks[sq] & _occupancies[2];
+		while (hit) {
+			const int target = pop_lsb(hit);
+			const uint8_t p2 = _array[target >> 3][target & 7];
+			if (is_white(p2) != white)
+				attacked[target] += attacks_array[type][(p2 - 1) % 6];
+			else
+				defended[target] += defenses_array[type][(p2 - 1) % 6];
 		}
 	}
 
@@ -457,30 +182,16 @@ int Board::get_sliders_on_open_file() const
 
 
 	// Count the pawns, rooks and queens on each file
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			const uint8_t p = _array[row][col];
-
-			if (p == w_pawn) {
-				w_pawns[col]++;
-			}
-			else if (p == w_rook) {
-				w_rooks[col]++;
-			}
-			else if (p == w_queen) {
-				w_queens[col]++;
-			}
-			else if (p == b_pawn) {
-				b_pawns[col]++;
-			}
-			else if (p == b_rook) {
-				b_rooks[col]++;
-			}
-			else if (p == b_queen) {
-				b_queens[col]++;
-			}
-		}
-	}
+	const auto count_files = [](uint64_t bb, uint8_t (&files)[8]) {
+		while (bb)
+			files[pop_lsb(bb) & 7]++;
+	};
+	count_files(_bitboards[w_pawn], w_pawns);
+	count_files(_bitboards[w_rook], w_rooks);
+	count_files(_bitboards[w_queen], w_queens);
+	count_files(_bitboards[b_pawn], b_pawns);
+	count_files(_bitboards[b_rook], b_rooks);
+	count_files(_bitboards[b_queen], b_queens);
 
 	// Open files
 	uint8_t open_files = 0;
@@ -555,70 +266,67 @@ int Board::get_fianchetto_value() const
 	// Value of a "normal" fianchetto: at least 3 reachable squares on the diagonal
 	constexpr int base_fianchetto_squares = 1;
 
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
+	for (uint64_t bishops = _bitboards[w_bishop] | _bitboards[b_bishop]; bishops; ) {
+		const int sq = pop_lsb(bishops);
+		const int row = sq >> 3;
+		const int col = sq & 7;
 
-			// Piece
-			const uint8_t piece = _array[row][col];
+		// Piece
+		const uint8_t piece = _array[row][col];
 
-			// If this is not a bishop
-			if (!is_bishop(piece))
-				continue;
+		// If the bishop is off the long diagonal
+		if (row != col && row + col != 7)
+			continue;
 
-			// If the bishop is off the long diagonal
-			if (row != col && row + col != 7)
-				continue;
+		int current_row = row, current_col = col;
 
-			int current_row = row, current_col = col;
+		// Assume the bishop is not in the centre of the board
+		if (min(current_row, 7 - current_row) > 2)
+			continue;
 
-			// Assume the bishop is not in the centre of the board
-			if (min(current_row, 7 - current_row) > 2)
-				continue;
+		// Which of the two diagonals is the bishop on?
+		bool diagonal = row == col;
 
-			// Which of the two diagonals is the bishop on?
-			bool diagonal = row == col;
+		// Direction of the diagonal
+		int d_row = 1;
+		int d_col = diagonal ? 1 : -1;
 
-			// Direction of the diagonal
-			int d_row = 1;
-			int d_col = diagonal ? 1 : -1;
+		bool piece_color = piece < 7;
 
-			bool piece_color = piece < 7;
+		// Remove the base value of the fianchetto
+		piece_color ? fianchetti -= base_fianchetto_squares : fianchetti += base_fianchetto_squares;
 
-			// Remove the base value of the fianchetto
-			piece_color ? fianchetti -= base_fianchetto_squares : fianchetti += base_fianchetto_squares;
+		// Count the squares along the diagonal, stopping at the first pawn
 
-			// Count the squares along the diagonal, stopping at the first pawn
+		// Upwards
+		for (int k = current_row + d_row; k < 8; k += d_row) {
+			current_row = k;
+			current_col += d_col;
+			
+			// Stop on a pawn
+			if (_array[current_row][current_col] % 6 == w_pawn)
+				break;
 
-			// Upwards
-			for (int k = current_row + d_row; k < 8; k += d_row) {
-				current_row = k;
-				current_col += d_col;
-				
-				// Stop on a pawn
-				if (_array[current_row][current_col] % 6 == w_pawn)
-					break;
+			//cout << current_row << ", " << current_col << ": " << square_name(current_row, current_col) << " ";
 
-				//cout << current_row << ", " << current_col << ": " << square_name(current_row, current_col) << " ";
+			piece_color ? fianchetti++ : fianchetti--;
+		}
 
-				piece_color ? fianchetti++ : fianchetti--;
-			}
+		// Downwards
+		current_row = row;
+		current_col = col;
 
-			// Downwards
-			current_row = row;
-			current_col = col;
+		for (int k = current_row - d_row; k >= 0; k -= d_row) {
+			current_row = k;
+			current_col -= d_col;
 
-			for (int k = current_row - d_row; k >= 0; k -= d_row) {
-				current_row = k;
-				current_col -= d_col;
+			// Stop on a pawn
+			if (_array[current_row][current_col] % 6 == w_pawn)
+				break;
 
-				// Stop on a pawn
-				if (_array[current_row][current_col] % 6 == w_pawn)
-					break;
+			//cout << current_row << ", " << current_col << ": " << square_name(current_row, current_col) << " ";
 
-				//cout << current_row << ", " << current_col << ": " << square_name(current_row, current_col) << " ";
-
-				piece_color ? fianchetti++ : fianchetti--;
-			}
+			piece_color ? fianchetti++ : fianchetti--;
 		}
 	}
 
@@ -1266,25 +974,13 @@ float Board::get_winnable(Evaluation* eval, bool color, float position_nature) c
 	// Mating potential
 	float mating_potential = 0.0f;
 
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			const uint8_t p = _array[row][col];
-
-			// If the square is empty
-			if (p == none)
-				continue;
-
-			if (is_white(p) == color) {
-				if (p == (color ? w_pawn : b_pawn))
-					pawns_count++;
-
-				if (p == (color ? w_queen : b_queen)) {
-					pawns_count += 2;
-				}
-
-				mating_potential += mating_potentials[_array[row][col] - (color ? 1 : 7)];
-			}
-		}
+	// Side's pieces in square order (the float sum keeps the order of a board scan);
+	// a queen counts as two pawns
+	const uint64_t* own = _bitboards + (color ? 0 : 6);	// own[1..6] = pawn..king of the side
+	pawns_count = static_cast<uint8_t>(__popcnt64(own[w_pawn]) + 2 * __popcnt64(own[w_queen]));
+	for (uint64_t pieces = _occupancies[color ? 0 : 1]; pieces; ) {
+		const int sq = pop_lsb(pieces);
+		mating_potential += mating_potentials[_array[sq >> 3][sq & 7] - (color ? 1 : 7)];
 	}
 
 	bool can_mate = mating_potential >= 1.0f;
@@ -1356,34 +1052,16 @@ float Board::get_winnable(Evaluation* eval, bool color, float position_nature) c
 	int light_black_bishops = 0;
 	int dark_black_bishops = 0;
 
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			const uint8_t p = _array[row][col];
-
-			// If the square is empty
-			if (p == none)
-				continue;
-
-			if (is_white(p)) {
-				white_pieces[p - 1]++;
-				if (p == w_bishop) {
-					if ((row + col) % 2 == 0)
-						light_white_bishops++;
-					else
-						dark_white_bishops++;
-				}
-			}
-			else {
-				black_pieces[p - 7]++;
-				if (p == b_bishop) {
-					if ((row + col) % 2 == 0)
-						light_black_bishops++;
-					else
-						dark_black_bishops++;
-				}
-			}
-		}
+	// Squares with an even row + column
+	constexpr uint64_t light_squares = 0xAA55AA55AA55AA55ULL;
+	for (int type = 0; type < 6; type++) {
+		white_pieces[type] = static_cast<uint8_t>(__popcnt64(_bitboards[w_pawn + type]));
+		black_pieces[type] = static_cast<uint8_t>(__popcnt64(_bitboards[b_pawn + type]));
 	}
+	light_white_bishops = static_cast<int>(__popcnt64(_bitboards[w_bishop] & light_squares));
+	dark_white_bishops = static_cast<int>(__popcnt64(_bitboards[w_bishop] & ~light_squares));
+	light_black_bishops = static_cast<int>(__popcnt64(_bitboards[b_bishop] & light_squares));
+	dark_black_bishops = static_cast<int>(__popcnt64(_bitboards[b_bishop] & ~light_squares));
 
 	// Are we in an opposite-coloured bishop situation, and if so how many such pairs? Should almost never happen
 	int opposite_bishops = (light_white_bishops * dark_white_bishops == 0 && light_black_bishops * dark_black_bishops == 0 &&
@@ -1646,75 +1324,17 @@ int Board::get_trapped_pieces(const EvalControls& ctx) const {
 
 				// Penalty increased by how few uncontrolled squares the piece can reach
 
+				// Squares the piece reaches (first piece met included), not friendly, where its side
+				// has more controls than the opponent (pawns are never counted)
 				int safe_squares = 0;
-
-				// Pawn
-				if (p == w_pawn) {
-				}
-
-				// Knight
-				if (p == w_knight) {
-					for (int k = 0; k < 8; k++) {
-						int i2 = row + knight_directions[k][0];
-						int j2 = col + knight_directions[k][1];
-
-						if (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8)
-							safe_squares += (b_controls._array[i2][j2] < w_controls._array[i2][j2]) && !is_white(_array[i2][j2]);
-					}
-				}
-				
-				// Straight-line sliders
-				if (p == w_rook || p == w_queen) {
-					for (int k = 0; k < 4; k++) {
-						int i2 = row + rect_directions[k][0];
-						int j2 = col + rect_directions[k][1];
-
-						while (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8) {
-							// If the square is uncontrolled and no friendly piece blocks it
-							safe_squares += (b_controls._array[i2][j2] < w_controls._array[i2][j2]) && !is_white(_array[i2][j2]);
-
-							if (_array[i2][j2] != none) {
-								break;
-							}
-
-							i2 += rect_directions[k][0];
-							j2 += rect_directions[k][1];
-						}
+				if (p != w_pawn) {
+					uint64_t reach = ctx.attacks[sq] & ~_occupancies[0];
+					while (reach) {
+						const int s2 = pop_lsb(reach);
+						safe_squares += (&b_controls._array[0][0])[s2] < (&w_controls._array[0][0])[s2];
 					}
 				}
 
-				// Diagonal sliders
-				if (p == w_bishop || p == w_queen) {
-					for (int k = 0; k < 4; k++) {
-						int i2 = row + diag_directions[k][0];
-						int j2 = col + diag_directions[k][1];
-
-						while (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8) {
-							// If the square is uncontrolled and no friendly piece blocks it
-							safe_squares += (b_controls._array[i2][j2] < w_controls._array[i2][j2]) && !is_white(_array[i2][j2]);
-
-							if (_array[i2][j2] != none) {
-								break;
-							}
-
-							i2 += diag_directions[k][0];
-							j2 += diag_directions[k][1];
-						}
-					}
-				}
-
-				// King
-				if (p == w_king) {
-					for (int k = 0; k < 8; k++) {
-						int i2 = row + all_directions[k][0];
-						int j2 = col + all_directions[k][1];
-
-						if (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8)
-							safe_squares += (b_controls._array[i2][j2] < w_controls._array[i2][j2]) && !is_white(_array[i2][j2]);
-					}
-				}
-
-				// How trapped the piece is
 				const float trapped_malus = trapped_factor / ((safe_squares + 1) * (safe_squares + 1));
 
 				bool attacked = b_controls._array[row][col] != 0;
@@ -1769,71 +1389,14 @@ int Board::get_trapped_pieces(const EvalControls& ctx) const {
 
 				// Penalty increased by how few uncontrolled squares the piece can reach
 
+				// Squares the piece reaches (first piece met included), not friendly, where its side
+				// has more controls than the opponent (pawns are never counted)
 				int safe_squares = 0;
-
-				// Pawn
-				if (p == b_pawn) {
-				}
-
-				// Knight
-				if (p == b_knight) {
-					for (int k = 0; k < 8; k++) {
-						int i2 = row + knight_directions[k][0];
-						int j2 = col + knight_directions[k][1];
-
-						if (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8)
-							safe_squares += (w_controls._array[i2][j2] < b_controls._array[i2][j2]) && !is_black(_array[i2][j2]);
-					}
-				}
-
-				// Straight-line sliders
-				if (p == b_rook || p == b_queen) {
-					for (int k = 0; k < 4; k++) {
-						int i2 = row + rect_directions[k][0];
-						int j2 = col + rect_directions[k][1];
-
-						while (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8) {
-							// If the square is uncontrolled and no friendly piece blocks it
-							safe_squares += (w_controls._array[i2][j2] < b_controls._array[i2][j2]) && !is_black(_array[i2][j2]);
-
-							if (_array[i2][j2] != none) {
-								break;
-							}
-
-							i2 += rect_directions[k][0];
-							j2 += rect_directions[k][1];
-						}
-					}
-				}
-
-				// Diagonal sliders
-				if (p == b_bishop || p == b_queen) {
-					for (int k = 0; k < 4; k++) {
-						int i2 = row + diag_directions[k][0];
-						int j2 = col + diag_directions[k][1];
-
-						while (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8) {
-							// If the square is uncontrolled and no friendly piece blocks it
-							safe_squares += (w_controls._array[i2][j2] < b_controls._array[i2][j2]) && !is_black(_array[i2][j2]);
-
-							if (_array[i2][j2] != none) {
-								break;
-							}
-
-							i2 += diag_directions[k][0];
-							j2 += diag_directions[k][1];
-						}
-					}
-				}
-
-				// King
-				if (p == b_king) {
-					for (int k = 0; k < 8; k++) {
-						int i2 = row + all_directions[k][0];
-						int j2 = col + all_directions[k][1];
-
-						if (i2 >= 0 && i2 < 8 && j2 >= 0 && j2 < 8)
-							safe_squares += (w_controls._array[i2][j2] < b_controls._array[i2][j2]) && !is_black(_array[i2][j2]);
+				if (p != b_pawn) {
+					uint64_t reach = ctx.attacks[sq] & ~_occupancies[1];
+					while (reach) {
+						const int s2 = pop_lsb(reach);
+						safe_squares += (&w_controls._array[0][0])[s2] < (&b_controls._array[0][0])[s2];
 					}
 				}
 

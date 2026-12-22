@@ -861,7 +861,7 @@ public:
 	int get_pawn_structure(float display_factor, const EvalControls& ctx);
 
 	// Computes the resultant of the attacks and defences and returns it
-	float get_attacks_and_defenses() const;
+	float get_attacks_and_defenses(const EvalControls& ctx) const;
 
 	// Computes and returns the opposition of the kings (in pawn endgames)
 	int get_kings_opposition();
@@ -926,6 +926,10 @@ public:
 	// per-square attacks and pawn_rays bitboards of EvalControls.
 	template <bool WithAttacks>
 	void compute_piece_controls_bb(SquareMap& white_out, SquareMap& black_out, uint64_t* attacks_out, uint64_t* pawn_rays_out) const;
+
+	// Squares controlled by `piece` standing on sq over this board, with the rule of
+	// add_piece_controls (sliders see through friendly sliders of their line type).
+	uint64_t piece_controls_bb(int sq, uint8_t piece) const noexcept;
 
 	// Computes all evaluation control maps at once (pieces + pawns) and the attack bitboards.
 	void compute_eval_controls(EvalControls& out) const;
@@ -1075,8 +1079,6 @@ public:
 	// Returns the map of every blocked piece
 	SquareMap get_all_blocked_pieces(bool color, const SquareMap& opponent_controls) const;
 
-	// Updates the map of every currently blocked piece (1) and newly unblocked piece (-1), and returns whether one or more pieces were added to or removed from the map
-	bool get_blocked_and_unblocked_pieces(SquareMap &pieces_states, bool color, const SquareMap& opponent_controls) const;
 
 
 

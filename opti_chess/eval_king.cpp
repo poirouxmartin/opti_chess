@@ -1598,22 +1598,9 @@ void Board::get_uncertainty(Evaluation* eval, int material_eval, int winning_eva
 	int white_piece_uncertainty = 0;
 	int black_piece_uncertainty = 0;
 
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			uint8_t piece = _array[row][col];
-			if (piece == none) {
-				continue;
-			}
-
-			//total_piece_uncertitude += piece_uncertitudes[(piece - 1) % 6];
-
-			if (is_white(piece)) {
-				white_piece_uncertainty += piece_uncertitudes[(piece - 1) % 6];
-			}
-			else {
-				black_piece_uncertainty += piece_uncertitudes[(piece - 1) % 6];
-			}
-		}
+	for (int type = 0; type < 6; type++) {
+		white_piece_uncertainty += piece_uncertitudes[type] * static_cast<int>(__popcnt64(_bitboards[w_pawn + type]));
+		black_piece_uncertainty += piece_uncertitudes[type] * static_cast<int>(__popcnt64(_bitboards[b_pawn + type]));
 	}
 
 	// Uncertainty as a function of the piece count
@@ -1915,16 +1902,7 @@ int Board::get_king_centralization(bool color) {
 	int distance = row_distance * row_distance + col_distance * col_distance;
 
 	// The value grows with the number of pawns left
-	int pawns_count = 0;
-
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			uint8_t piece = _array[row][col];
-			if (is_pawn(piece)) {
-				pawns_count++;
-			}
-		}
-	}
+	const int pawns_count = static_cast<int>(__popcnt64(_bitboards[w_pawn] | _bitboards[b_pawn]));
 
 	float pawns_factor = (2.0f + pawns_count) / 10.0f;
 
@@ -2208,15 +2186,10 @@ int Board::get_queen_safety(bool color, const EvalControls& ctx) const {
 	Pos queens_pos[9]{};
 	uint8_t queens_count = 0;
 
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			uint8_t piece = _array[row][col];
-
-			if (piece == (color ? w_queen : b_queen)) {
-				queens_pos[queens_count] = { row, col };
-				queens_count++;
-			}
-		}
+	for (uint64_t queens = _bitboards[color ? w_queen : b_queen]; queens; ) {
+		const int sq = pop_lsb(queens);
+		queens_pos[queens_count] = { static_cast<uint8_t>(sq >> 3), static_cast<uint8_t>(sq & 7) };
+		queens_count++;
 	}
 
 	// No queen: nothing to attack, the value below would be 0
@@ -2248,12 +2221,11 @@ int Board::get_queen_safety(bool color, const EvalControls& ctx) const {
 
 	const SquareMap& opponent_controls = color ? ctx.white : ctx.black;
 
-	// Count the number of moves attacking the queen
-	// Instead of copying the full Board per move, patch _array in place
+	// Count the number of moves attacking the queen (controls read on the unmoved board)
 	for (uint8_t m = 0; m < b._got_moves; m++) {
 		Move& move = b._moves[m];
 
-		// A destination that reaches no queen on any board adds nothing: skip the patch and the map
+		// A destination that reaches no queen on any board adds nothing
 		if (!(square_reach_mask(move.end_row * 8 + move.end_col) & queens_mask))
 			continue;
 
@@ -2266,22 +2238,12 @@ int Board::get_queen_safety(bool color, const EvalControls& ctx) const {
 			piece = promo_to_piece(move.get_promo_piece(), saved_start == w_pawn);
 		}
 
-		// Minimal _array patch for slider blocking
-		const uint8_t saved_end = b._array[move.end_row][move.end_col];
-		b._array[move.start_row][move.start_col] = none;
-		b._array[move.end_row][move.end_col] = piece;
-
-		// Look at the side's controls after the move
-		SquareMap controls;
-		add_piece_controls(&controls, move.end_row, move.end_col, piece);
-
-		// Restore _array
-		b._array[move.start_row][move.start_col] = saved_start;
-		b._array[move.end_row][move.end_col] = saved_end;
+		// Controls of the piece placed on the destination, over this (unmoved) board
+		const uint64_t controls = piece_controls_bb(move.end_row * 8 + move.end_col, piece);
 
 		// Check whether any queen is attacked
 		for (uint8_t q = 0; q < queens_count; q++) {
-			if (controls._array[queens_pos[q].row][queens_pos[q].col]) {
+			if (controls & (1ULL << (queens_pos[q].row * 8 + queens_pos[q].col))) {
 				queens_attacks_value[q] += opponent_controls._array[move.end_row][move.end_col] ? unsafe_attack_values[(piece - 1) % 6] : tempo_values[(piece - 1) % 6];
 			}
 		}

@@ -1,4 +1,5 @@
 #include "board.h"
+#include "attacks.h"
 #include "gui.h"
 #include "useful_functions.h"
 #include "zobrist.h"
@@ -2030,46 +2031,17 @@ int Board::get_pawn_shield_protection_at_column(bool color, int column, float op
 // Computes every move to a given depth and returns the total node count
 int Board::get_passed_pawns_count(bool color) const {
 
+	// A pawn is passed when no enemy pawn stands ahead of it on its file or an adjacent one
+	constexpr uint64_t file_a = 0x0101010101010101ULL;
+	const uint64_t enemy_pawns = _bitboards[color ? b_pawn : w_pawn];
 	int passed_pawns_count = 0;
-
-	// For each square of the board
-
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			uint8_t piece = _array[row][col];
-
-			// If this is a pawn of the right colour
-			if ((color && piece == w_pawn) || (!color && piece == b_pawn)) {
-				bool is_passed = true;
-
-				// Check the adjacent files and the pawn's own file
-				for (int dc = -1; dc <= 1; dc++) {
-					int adj_col = col + dc;
-
-					// Check the ranks ahead of the pawn
-					for (int dr = 1; dr <= (color ? (7 - row) : row); dr++) {
-						int adj_row = color ? (row + dr) : (row - dr);
-
-						// If an enemy piece is found in the passed pawn zone
-						if (is_in(adj_row, 0, 7) && is_in(adj_col, 0, 7)) {
-							uint8_t adj_piece = _array[adj_row][adj_col];
-							if ((color && is_black(adj_piece) && is_pawn(adj_piece)) ||
-								(!color && is_white(adj_piece) && is_pawn(adj_piece))) {
-								is_passed = false;
-								break;
-							}
-						}
-					}
-
-					if (!is_passed) {
-						break;
-					}
-				}
-				if (is_passed) {
-					passed_pawns_count++;
-				}
-			}
-		}
+	for (uint64_t pawns = _bitboards[color ? w_pawn : b_pawn]; pawns; ) {
+		const int sq = pop_lsb(pawns);
+		const int row = sq >> 3;
+		const int col = sq & 7;
+		const uint64_t files = (file_a << col) | (col > 0 ? file_a << (col - 1) : 0) | (col < 7 ? file_a << (col + 1) : 0);
+		const uint64_t ahead = color ? attacks::ATTACKS.rows_above[row] : attacks::ATTACKS.rows_below[row];
+		passed_pawns_count += (files & ahead & enemy_pawns) == 0;
 	}
 
 	return passed_pawns_count;
