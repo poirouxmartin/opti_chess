@@ -2452,7 +2452,9 @@ TEST(Perf, EvalProfile) {
     bench("get_attacks_and_defenses", [&]() {
         b = original;
         b._advancement = false;
-        b.get_attacks_and_defenses();
+        EvalControls bctx;
+        b.compute_eval_controls(bctx);
+        b.get_attacks_and_defenses(bctx);
     });
 
     bench("get_square_controls", [&]() {

@@ -861,7 +861,7 @@ public:
 	int get_pawn_structure(float display_factor, const EvalControls& ctx);
 
 	// Computes the resultant of the attacks and defences and returns it
-	float get_attacks_and_defenses() const;
+	float get_attacks_and_defenses(const EvalControls& ctx) const;
 
 	// Computes and returns the opposition of the kings (in pawn endgames)
 	int get_kings_opposition();

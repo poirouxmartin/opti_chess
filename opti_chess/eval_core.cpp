@@ -549,7 +549,7 @@ void Board::evaluate(Evaluation* eval, Evaluator* evaluator, bool display, Netwo
 
 	// Piece attacks and defences
 	if (evaluator->_attacks != 0.0f) {
-		const int pieces_attacks_and_defenses = static_cast<int>(get_attacks_and_defenses() * evaluator->_attacks);
+		const int pieces_attacks_and_defenses = static_cast<int>(get_attacks_and_defenses(eval_ctx) * evaluator->_attacks);
 		if (display)
 			main_GUI._eval_components += "attacks/defenses: " + (pieces_attacks_and_defenses >= 0 ? string("+") : string()) + to_string(pieces_attacks_and_defenses) + "\n";
 		total_activity += pieces_attacks_and_defenses;
