@@ -2,6 +2,8 @@
 
 Branch `dev/poiroux/b15-standpat`, from `main`. Not pushed, not merged.
 
+Update 2026-12-22: on Martin's request the fix was cherry-picked onto `dev/poiroux/integ-1812` (from main 259a025) with three docs commits; perft 7/7 and the gtest CI set (193 tests) pass there, bench signature `0bd89694a6cd7c10`. Not merged into main yet.
+
 ## 1. Starting point
 
 B-15 itself (the quiescence stand-pat beta cutoff and delta pruning in check) was fixed on 2026-12-09 in commit `2979110`, test `Quiescence.NoStandPatCutoffInCheck`, measured in `docs/ENGINE-WEAK-0912.md` (3.1, 4.2). Three places where a side in check can still keep a stand-pat value remained. This pass fixes one and documents the other two.
@@ -31,7 +33,7 @@ So every evasion has a child and `all_moves_explored` is true. With `OPTI_SHARED
 
 `grogros_zero` backs a node up with `backup_value(..., consider_standpat = !all_moves_explored, ...)`. With stand pat on, the node keeps its own `_deep_evaluation` when it beats the best child. For a node in check that value is the earlier quiescence result over the same evasions: once deeper search shows that every evasion is worse, the node does not follow, and the stale value propagates upward.
 
-Fix: `backup_value` turns `consider_standpat` off when the side to move is in check. Quiescence creates every evasion as a child, so the best child covers every legal move.
+Fix: `backup_value` turns `consider_standpat` off when the side to move is in check. Usually quiescence has created every evasion as a child, so the best child covers every legal move. Not always: the R1 emergency cutoff and the buffer-full exits return before every evasion has a child, and `grogros_zero` then adds the missing evasions one at a time. Until they exist the node takes the best of the evasions explored so far, which can be pessimistic (one bad evasion reads as a loss) where the old floor was optimistic (a static eval taken in check). This is the plain minimax over the expanded children; it is not separately tested or measured.
 
 Test `Quiescence.NoStandPatFloorInCheckBackup`, position `7k/7p/6p1/8/8/2Q5/4nPPP/RR4K1 w - - 0 1` (White in check from Ne2): quiescence creates all evasions, every child value is then lowered by 3000, and `backup_value` is called with stand pat requested. Red before the fix (null move returned, node value stayed at 1323 instead of -1677), green after.
 
@@ -68,4 +70,4 @@ The signature changes (expected: search behaviour changed). The 8 best moves and
 
 ## 4. Verdict
 
-Not adopted: no significant difference (chi2 0.00, 4035 vs 4036 of 5000). The change stays on its branch with its test. It removes a value that is unsound in principle (a side in check has no null move) at no measured cost; adopting it anyway is Martin's decision.
+Not adopted: no significant difference (chi2 0.00, 4035 vs 4036 of 5000). The change stays on its branch with its test. It removes a value that is unsound in principle (a side in check has no null move) at no measured cost; adopting it anyway is Martin's decision. (2026-12-22: Martin asked for it to be prepared for integration, see the update at the top.)
