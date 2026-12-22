@@ -235,13 +235,11 @@ int Board::get_alignments() const
 				if (!is_rectilinear(pinning_piece) && d >= 4)
 					continue;
 
-				// Direction
-				int_fast8_t d_row = all_directions[d][0];
-				int_fast8_t d_col = all_directions[d][1];
-
-				// Piece position
-				uint8_t current_row = row + d_row;
-				uint8_t current_col = col + d_col;
+				// Pieces on the ray, nearest first (directions 2, 3, 6, 7 increase the square index)
+				uint64_t on_ray = attacks::ATTACKS.ray[d][sq] & _occupancies[2];
+				if (!on_ray)
+					continue;
+				const bool increasing = (d & 2) != 0;
 
 				// List of the pieces met along the way
 				uint8_t pieces[7] = { 0 };
@@ -252,36 +250,31 @@ int Board::get_alignments() const
 				// Progress along the direction
 				uint8_t i = 0;
 
-
-				// While the square is on the board
-				while (current_row >= 0 && current_row <= 7 && current_col >= 0 && current_col <= 7) {
-					// If the square holds a piece
+				while (on_ray) {
+					const int sq2 = increasing ? std::countr_zero(on_ray) : 63 - std::countl_zero(on_ray);
+					on_ray &= ~(1ULL << sq2);
+					const int current_row = sq2 >> 3;
+					const int current_col = sq2 & 7;
 					const uint8_t piece2 = _array[current_row][current_col];
 
 					// Add the piece to the list
-					if (piece2 != none) {
-						pieces[i] = piece2;
+					pieces[i] = piece2;
 
-						// Pressure value on the pin: the value of the cheapest piece pressuring this one
-						// For now, only the pawns are tested
-						//cout << (int)current_row << ", " << (int)current_col << ": " << square_name(current_row, current_col) << ", pawns for " << (pinning_piece_color ? "white?" : "black?") << endl;
-						// Pawn probe sits one rank behind the scanned square: that rank can be
-						// off-board when the ray runs along row 0/7 -> bound-check BOTH indices.
-						const int pawn_rank = current_row - pinning_int_color;
-						if (pawn_rank >= 0 && pawn_rank <= 7) {
-							const uint8_t pressuring_pawn = static_cast<uint8_t>(pinning_piece_color ? w_pawn : b_pawn);
-							if ((current_col > 0 && _array[pawn_rank][current_col - 1] == pressuring_pawn) || (current_col < 7 && _array[pawn_rank][current_col + 1] == pressuring_pawn)) {
-								pressures[i] = pressuring_values[0];
-								//cout << "pawn !" << endl;
-							}
+					// Pressure value on the pin: the value of the cheapest piece pressuring this one
+					// For now, only the pawns are tested
+					//cout << (int)current_row << ", " << (int)current_col << ": " << square_name(current_row, current_col) << ", pawns for " << (pinning_piece_color ? "white?" : "black?") << endl;
+					// Pawn probe sits one rank behind the scanned square: that rank can be
+					// off-board when the ray runs along row 0/7 -> bound-check BOTH indices.
+					const int pawn_rank = current_row - pinning_int_color;
+					if (pawn_rank >= 0 && pawn_rank <= 7) {
+						const uint8_t pressuring_pawn = static_cast<uint8_t>(pinning_piece_color ? w_pawn : b_pawn);
+						if ((current_col > 0 && _array[pawn_rank][current_col - 1] == pressuring_pawn) || (current_col < 7 && _array[pawn_rank][current_col + 1] == pressuring_pawn)) {
+							pressures[i] = pressuring_values[0];
+							//cout << "pawn !" << endl;
 						}
-
-						i++;
 					}
 
-					// On continue
-					current_row += d_row;
-					current_col += d_col;
+					i++;
 				}
 
 				// Compute the total pin value for this direction, from the pieces met
