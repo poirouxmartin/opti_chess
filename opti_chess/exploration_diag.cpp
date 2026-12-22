@@ -101,6 +101,11 @@ int g_selective_mid_depth = (getenv("OPTI_SEL_MID") != nullptr) ? atoi(getenv("O
 int g_check_extension = (getenv("OPTI_CHECK_EXT") != nullptr) ? atoi(getenv("OPTI_CHECK_EXT")) : 0;
 int g_forced_every = (getenv("OPTI_FORCED_EVERY") != nullptr) ? atoi(getenv("OPTI_FORCED_EVERY")) : (1 << 30);
 std::atomic<long long> g_forced_fired{0};
+// DAG analysis 2026-12-22 (experiment switches, default off = main behaviour):
+// OPTI_DAGX_EDGE_COUNT: a linked shared node adds one visit to its new parent, not all its visits.
+// OPTI_DAGX_EDGE_SELECT: the exploration term reads the edge visits, not the shared node's count.
+static const bool g_dagx_edge_count = getenv("OPTI_DAGX_EDGE_COUNT") != nullptr;
+static const bool g_dagx_edge_select = getenv("OPTI_DAGX_EDGE_SELECT") != nullptr;
 bool g_shared_tree = false;
 
 // Quiescence exit-path census (Phase 7a): where do the 8.8x nodes go?
@@ -1490,7 +1495,7 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 	}
 	// A linked shared node brings visits made through other parents: this
 	// descent is one visit of this node (layered DAG; default unchanged)
-	_iterations += (int)child->_iterations;
+	_iterations += (g_tt_node_dag && g_dagx_edge_count) ? 1 : (int)child->_iterations;
 
 	// Have all moves already been explored?
 	bool all_moves_explored = (get_fully_explored_children_count()) == _board->_got_moves;
@@ -3481,7 +3486,8 @@ Move Node::pick_random_child(const double alpha, const double beta, const double
 		// explicit loads: no arithmetic on atomic)
 		const int vl_visits = child_link._chosen_iterations.load(std::memory_order_relaxed)
 			+ child_link._inflight.load(std::memory_order_relaxed) * g_virtual_loss;
-		int child_iterations = max(vl_visits, (int)child->_iterations.load(std::memory_order_relaxed));
+		int child_iterations = (g_tt_node_dag && g_dagx_edge_select) ? vl_visits
+			: max(vl_visits, (int)child->_iterations.load(std::memory_order_relaxed));
 
 		// Exploration score
 		double exploration_score = child_iterations == 0 ? _iterations * 2 : exp(new_gamma * log((double)_iterations / (double)child_iterations));
