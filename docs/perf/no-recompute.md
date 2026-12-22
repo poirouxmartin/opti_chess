@@ -13,6 +13,8 @@ or every node, with strictly identical results.
 
 \* round 2 disturbed by other load on the A side; the median ignores it.
 Bench signature `4e665a246af0ecc5` identical in every run of every step.
+Speed was measured on 3ff5b67. The later commits (tests, comments, removal of an orphan
+brace block in the fianchetto loop) were checked for identity only, not re-timed.
 
 ## Identity guard
 
@@ -21,13 +23,20 @@ Bench signature `4e665a246af0ecc5` identical in every run of every step.
   average score (float bits) and the move order after `sort_moves`. Reference 0xbd5117c5586eaf3b
   captured on the base binary.
 - `EvalIdentity.RewrittenTermsGolden`: raw (pre-weighting, pre-truncation) values of every
-  rewritten term over 7 426 positions, including a promotion facing a queen and multi-queen
-  starts. Constant 0x7bd9ea8467f7febd captured on a build of c0dbca5 (before any rewrite);
-  the same build also reproduced the full-evaluation constant above.
+  rewritten term over 7 426 positions, including promotions facing a queen (white b7-b8,
+  black c7xd8) and multi-queen starts. Constant 0x83d3074eed5f1719 captured on a build of
+  c0dbca5 (before any rewrite) running this test with the one call adapted to the old
+  signature, `get_attacks_and_defenses()` instead of `get_attacks_and_defenses(ctx)`; the
+  same build also reproduced the full-evaluation constant above.
 - `EvalMaps.TermsMatchGolden` (0xf2b9e56a173a710c), bench signature, `perft-suite` 7/7:
   checked after every step.
 - Exactness rules: float accumulations keep their order; only integer sums are reordered;
-  paths that patch `_array` without updating bitboards keep the mailbox code.
+  paths that patch `_array` without updating bitboards keep the mailbox code. Release builds
+  use `/fp:fast`, which lets the compiler reorder float operations, so bit-identity is proven
+  by the goldens for this toolset, not by the source order alone; a toolset change can
+  require re-capturing them on the base.
+- Invalid positions (a pawn on rank 1 or 8, or `_array` out of sync with the bitboards) are
+  outside the identity claim: the old and new code both read out of range there.
 
 ## Inventory (sampling profile of the base, self time)
 
