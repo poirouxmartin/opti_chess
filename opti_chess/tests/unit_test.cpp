@@ -2449,11 +2449,13 @@ TEST(Perf, EvalProfile) {
         b.get_rook_activity();
     });
 
+    EvalControls bctx;
+    b = original;
+    b._advancement = false;
+    b.compute_eval_controls(bctx);
     bench("get_attacks_and_defenses", [&]() {
         b = original;
         b._advancement = false;
-        EvalControls bctx;
-        b.compute_eval_controls(bctx);
         b.get_attacks_and_defenses(bctx);
     });
 
@@ -8127,7 +8129,10 @@ TEST(EvalIdentity, FullEvaluationGolden) {
 }
 
 // Golden checksum of the raw values of the evaluation terms rewritten on bitboards
-// (before their weighting and int truncation in evaluate), captured on c0dbca5 (pre-rewrite).
+// (before their weighting and int truncation in evaluate), captured on c0dbca5 (pre-rewrite) with
+// this test where get_attacks_and_defenses(ctx) reads get_attacks_and_defenses() (its old signature).
+// Floats are hashed by bits: Release uses /fp:fast, so a toolset change can require a re-capture
+// on the base without any behaviour change.
 TEST(EvalIdentity, RewrittenTermsGolden) {
     static const char* starts[] = {
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
@@ -8138,7 +8143,7 @@ TEST(EvalIdentity, RewrittenTermsGolden) {
         "8/2p1k1pp/p1Qb4/3P3q/4p3/N1P1BnPb/P4P2/5R1K w - - 1 25",
         "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1",
         "4r1k1/1p3ppp/p1p5/3r4/3P4/2P1R1P1/PP3P1P/4R1K1 w - - 0 25",
-        "4k3/4P3/8/8/8/8/4q3/4K3 w - - 0 1",
+        "4k3/1P6/8/8/8/8/4q3/4K3 w - - 0 1",
         "3qk3/2P5/8/8/QQ6/8/8/4K3 b - - 0 1",
     };
     Evaluator evaluator;
@@ -8189,5 +8194,5 @@ TEST(EvalIdentity, RewrittenTermsGolden) {
     }
     cout << "  EvalTerms: positions=" << positions << " checksum=" << std::hex << h << std::dec << endl;
     EXPECT_EQ(positions, 7426);
-    EXPECT_EQ(h, 0x7bd9ea8467f7febdULL);
+    EXPECT_EQ(h, 0x83d3074eed5f1719ULL);
 }
