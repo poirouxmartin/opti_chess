@@ -358,19 +358,6 @@ void Board::evaluate(Evaluation* eval, Evaluator* evaluator, bool display, Netwo
 	EvalControls eval_ctx;
 	compute_eval_controls(eval_ctx);
 
-	// Legal moves of the side to move already generated on this board (game_over just did it):
-	// seed the per-evaluation move cache of the check and queen safety terms instead of
-	// generating them again on a scratch board (flags cleared, as get_moves leaves them)
-	if (_got_moves >= 0) {
-		const int side = _player ? 1 : 0;
-		for (int m = 0; m < _got_moves; m++) {
-			eval_ctx.side_moves[side][m] = _moves[m];
-			eval_ctx.side_moves[side][m].flags = 0;
-		}
-		eval_ctx.side_count[side] = _got_moves;
-		eval_ctx.side_in_check[side] = _player_in_check;
-	}
-
 	// Nature of the position (open/closed)
 	EVT0(matpos);
 	const float position_nature = get_position_nature();
