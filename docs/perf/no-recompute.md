@@ -23,8 +23,9 @@ brace block in the fianchetto loop) were checked for identity only, not re-timed
   average score (float bits) and the move order after `sort_moves`. Reference 0xbd5117c5586eaf3b
   captured on the base binary.
 - `EvalIdentity.RewrittenTermsGolden`: raw (pre-weighting, pre-truncation) values of every
-  rewritten term over 7 426 positions, including promotions facing a queen (white b7-b8,
-  black c7xd8) and multi-queen starts. Constant 0x83d3074eed5f1719 captured on a build of
+  rewritten term over 7 426 positions, including promotions facing a queen (white b8=Q at
+  the root of `4k3/1P6/8/8/8/8/q7/4K3 w - - 0 1`; white c7xd8 or c7-c8 after Black's reply in
+  `3qk3/2P5/8/8/QQ6/8/8/4K3 b - - 0 1`) and multi-queen starts. Constant 0xa7e764d9d166ef7b captured on a build of
   c0dbca5 (before any rewrite) running this test with the one call adapted to the old
   signature, `get_attacks_and_defenses()` instead of `get_attacks_and_defenses(ctx)`; the
   same build also reproduced the full-evaluation constant above.
