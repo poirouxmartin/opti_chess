@@ -20,6 +20,10 @@ Bench signature `4e665a246af0ecc5` identical in every run of every step.
   random games over 10 start FENs; checksums value, uncertainty, both winnable factors,
   average score (float bits) and the move order after `sort_moves`. Reference 0xbd5117c5586eaf3b
   captured on the base binary.
+- `EvalIdentity.RewrittenTermsGolden`: raw (pre-weighting, pre-truncation) values of every
+  rewritten term over 7 426 positions, including a promotion facing a queen and multi-queen
+  starts. Constant 0x7bd9ea8467f7febd captured on a build of c0dbca5 (before any rewrite);
+  the same build also reproduced the full-evaluation constant above.
 - `EvalMaps.TermsMatchGolden` (0xf2b9e56a173a710c), bench signature, `perft-suite` 7/7:
   checked after every step.
 - Exactness rules: float accumulations keep their order; only integer sums are reordered;
