@@ -8066,3 +8066,60 @@ TEST(EvalMaps, TermsMatchGolden) {
     EXPECT_EQ(mismatches, 0);
     EXPECT_EQ(h, 0xf2b9e56a173a710cULL);
 }
+
+// Golden checksum of the full static evaluation (value, uncertainty, winnability, average
+// score) and of the sorted move order over fixed-seed random playouts, captured on ed1dfe8.
+// Guards the speed-only refactors of the evaluation, move generation and ordering: a pure
+// optimisation keeps it. An intentional evaluation change re-captures it (say so in the commit).
+TEST(EvalIdentity, FullEvaluationGolden) {
+    static const char* starts[] = {
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "r1bq1rk1/pp2npp1/2n1p3/2ppP1NQ/3P4/P1P5/2P2PPP/R1B1K2R b KQ - 3 3",
+        "2k2r2/ppp3pp/1bp1b3/8/4Pp1q/1N1B1Pn1/PP3RPP/R2QB1K1 w - - 8 6",
+        "r1b1r2k/pp3pp1/2n4n/3qp3/2Np4/3B1N1P/PP3PP1/RQ2R1K1 w - - 0 17",
+        "n1n5/PPPk4/8/8/8/8/4Kppp/5N1N b - - 0 1",
+        "8/2p1k1pp/p1Qb4/3P3q/4p3/N1P1BnPb/P4P2/5R1K w - - 1 25",
+        "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1",
+        "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+        "4r1k1/1p3ppp/p1p5/3r4/3P4/2P1R1P1/PP3P1P/4R1K1 w - - 0 25",
+    };
+    Evaluator evaluator;
+    uint64_t h = 1469598103934665603ULL;
+    auto mix = [&](int64_t v) { h ^= static_cast<uint64_t>(v); h *= 1099511628211ULL; };
+    auto mixf = [&](float f) { uint32_t u; memcpy(&u, &f, sizeof(u)); mix(u); };
+    uint64_t rng = 0x2545F4914F6CDD1DULL;
+    auto next = [&]() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; };
+    int positions = 0;
+
+    for (const char* fen : starts) {
+        for (int game = 0; game < 20; game++) {
+            Board b;
+            b.from_fen(fen);
+            for (int ply = 0; ply < 100; ply++) {
+                Evaluation ev;
+                b.evaluate(&ev, &evaluator, false, nullptr, true);
+                mix(ev._value);
+                mixf(ev._uncertainty);
+                mixf(ev._winnable_white);
+                mixf(ev._winnable_black);
+                mixf(ev._avg_score);
+                positions++;
+
+                b.get_moves();
+                if (b._got_moves == 0)
+                    break;
+                b.sort_moves();
+                for (int m = 0; m < b._got_moves; m++) {
+                    const Move& mv = b._moves[m];
+                    mix(mv.start_row * 4096 + mv.start_col * 512 + mv.end_row * 64 + mv.end_col * 8 + mv.get_promo_piece());
+                }
+                const Move mv = b._moves[next() % b._got_moves];
+                b.make_move(mv);
+            }
+        }
+    }
+    cout << "  EvalIdentity: positions=" << positions << " checksum=" << std::hex << h << std::dec << endl;
+    EXPECT_EQ(positions, 19627);
+    EXPECT_EQ(h, 0xbd5117c5586eaf3bULL);
+}
