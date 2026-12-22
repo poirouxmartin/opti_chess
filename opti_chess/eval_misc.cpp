@@ -182,30 +182,16 @@ int Board::get_sliders_on_open_file() const
 
 
 	// Count the pawns, rooks and queens on each file
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
-			const uint8_t p = _array[row][col];
-
-			if (p == w_pawn) {
-				w_pawns[col]++;
-			}
-			else if (p == w_rook) {
-				w_rooks[col]++;
-			}
-			else if (p == w_queen) {
-				w_queens[col]++;
-			}
-			else if (p == b_pawn) {
-				b_pawns[col]++;
-			}
-			else if (p == b_rook) {
-				b_rooks[col]++;
-			}
-			else if (p == b_queen) {
-				b_queens[col]++;
-			}
-		}
-	}
+	const auto count_files = [](uint64_t bb, uint8_t (&files)[8]) {
+		while (bb)
+			files[pop_lsb(bb) & 7]++;
+	};
+	count_files(_bitboards[w_pawn], w_pawns);
+	count_files(_bitboards[w_rook], w_rooks);
+	count_files(_bitboards[w_queen], w_queens);
+	count_files(_bitboards[b_pawn], b_pawns);
+	count_files(_bitboards[b_rook], b_rooks);
+	count_files(_bitboards[b_queen], b_queens);
 
 	// Open files
 	uint8_t open_files = 0;
@@ -280,15 +266,14 @@ int Board::get_fianchetto_value() const
 	// Value of a "normal" fianchetto: at least 3 reachable squares on the diagonal
 	constexpr int base_fianchetto_squares = 1;
 
-	for (uint8_t row = 0; row < 8; row++) {
-		for (uint8_t col = 0; col < 8; col++) {
+	for (uint64_t bishops = _bitboards[w_bishop] | _bitboards[b_bishop]; bishops; ) {
+		{
+			const int sq = pop_lsb(bishops);
+			const int row = sq >> 3;
+			const int col = sq & 7;
 
 			// Piece
 			const uint8_t piece = _array[row][col];
-
-			// If this is not a bishop
-			if (!is_bishop(piece))
-				continue;
 
 			// If the bishop is off the long diagonal
 			if (row != col && row + col != 7)
