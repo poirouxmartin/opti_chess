@@ -1716,6 +1716,11 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 	if (g_mcts_solver && _proven == 0)
 		solver_update();
 
+	// B-15: a side in check has no stand pat. Its value is its best evasion,
+	// never a floor from its own earlier (static or shallower) value.
+	if (_board->_player_in_check)
+		consider_standpat = false;
+
 	// Best child for the path (local) or keeping only the substitutions that
 	// depend on this node or below (intrinsic: what the node may store)
 	auto pick = [&](bool local) -> Move {

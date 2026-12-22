@@ -2087,6 +2087,89 @@ TEST(Quiescence, NoStandPatCutoffInCheck) {
     monte_board_buffer.remove();
 }
 
+// B-15 residue (docs/B15-RESIDUALS.md): an MCTS node in check whose evasions are
+// not all fully explored must not keep its own value as a stand-pat floor in
+// backup_value. Quiescence creates every evasion as a child; deeper search then
+// finds every evasion 3000 worse. The node value must follow its best evasion.
+TEST(Quiescence, NoStandPatFloorInCheckBackup) {
+    const char* fen = "7k/7p/6p1/8/8/2Q5/4nPPP/RR4K1 w - - 0 1";
+
+    transposition_table.clear();
+    Board b;
+    b.from_fen(fen);
+    BoardBuffer board_buf(500 * 1024 * 1024);
+    board_buf.init(500000, false);
+    monte_node_buffer.init(500000, false);
+    monte_board_buffer.init(500000, false);
+
+    Node n(&b);
+    Evaluator ev;
+    n.quiescence(&board_buf, &ev, 4, 0.00001, 5.0, -INT32_MAX, INT32_MAX, nullptr, true, 0, nullptr);
+    ASSERT_TRUE(b._player_in_check);
+    ASSERT_EQ(n.children_count(), (size_t)b._got_moves) << "quiescence creates every evasion";
+    ASSERT_LT(n.get_fully_explored_children_count(), b._got_moves) << "the stand-pat branch of grogros_zero applies";
+
+    const int node_value = n._deep_evaluation._value;
+    const int deeper_value = node_value - 3000; // White to move: lower is worse for White
+    for (auto& [m, link] : n._children) {
+        ASSERT_NE(link._node, nullptr);
+        link._node->_deep_evaluation._value = deeper_value;
+    }
+
+    const Move best = n.backup_value(0.00001, 5.0, true, nullptr, Move(), nullptr, nullptr);
+    EXPECT_FALSE(best.is_null_move()) << "a side in check has no stand pat";
+    EXPECT_EQ(n._deep_evaluation._value, deeper_value) << "previous value " << node_value;
+
+    transposition_table.clear();
+    board_buf.remove();
+    monte_node_buffer.remove();
+    monte_board_buffer.remove();
+}
+
+// B-15 residue, partly expanded case (docs/B15-RESIDUALS.md R3): when only some
+// evasions have a child (emergency cutoff, buffer full), the node in check takes
+// the best explored evasion, not its own earlier value as a floor.
+TEST(Quiescence, NoStandPatFloorInCheckBackupPartlyExpanded) {
+    const char* fen = "7k/7p/6p1/8/8/2Q5/4nPPP/RR4K1 w - - 0 1";
+
+    transposition_table.clear();
+    Board b;
+    b.from_fen(fen);
+    BoardBuffer board_buf(500 * 1024 * 1024);
+    board_buf.init(500000, false);
+    monte_node_buffer.init(500000, false);
+    monte_board_buffer.init(500000, false);
+
+    Node n(&b);
+    Evaluator ev;
+    n.quiescence(&board_buf, &ev, 4, 0.00001, 5.0, -INT32_MAX, INT32_MAX, nullptr, true, 0, nullptr);
+    ASSERT_TRUE(b._player_in_check);
+    ASSERT_GE(b._got_moves, 2);
+
+    // Keep a single evasion, found 3000 worse by deeper search; unlink the others
+    const int node_value = n._deep_evaluation._value;
+    const int deeper_value = node_value - 3000;
+    Move kept;
+    for (auto it = n._children.begin(); it != n._children.end(); ++it) {
+        ASSERT_NE(it->second._node, nullptr);
+        if (kept.is_null_move()) {
+            kept = it->first;
+            it->second._node->_deep_evaluation._value = deeper_value;
+        } else {
+            it.value()._node = nullptr;
+        }
+    }
+
+    const Move best = n.backup_value(0.00001, 5.0, true, nullptr, Move(), nullptr, nullptr);
+    EXPECT_TRUE(best == kept) << "the only explored evasion, not a stand pat";
+    EXPECT_EQ(n._deep_evaluation._value, deeper_value) << "previous value " << node_value;
+
+    transposition_table.clear();
+    board_buf.remove();
+    monte_node_buffer.remove();
+    monte_board_buffer.remove();
+}
+
 // 4.4 (docs/ENGINE-FIX-0812.md): the GUI move budget counts the increment
 TEST(TimeManagement, GuiBudgetUsesIncrement) {
     // 3 min + 2 s, 2 %: 3.6 s + 1.5 s
