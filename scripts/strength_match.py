@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Strength match: opti_chess_cli (UCI) against a strength-limited Stockfish.
+"""Strength match: opti_chess_cli (UCI) against a strength-limited Stockfish,
+or (--opponent-uci) against another opti_chess_cli build for a direct A/B match.
 
 Every opening is played twice, once with each colour. Clocks are kept by the
 script (wall time around each `go`), a side whose clock goes negative loses on
@@ -16,6 +17,7 @@ Requires python-chess (pip install chess).
 import argparse
 import concurrent.futures
 import math
+import os
 import threading
 import time
 
@@ -86,7 +88,7 @@ def play_game(args, start, opening_idx, opti_white, game_no, results_lock):
                 break
             side = board.turn
             engine = opti if side == opti_color else sf
-            if args.nodes and side == opti_color:
+            if args.nodes and (side == opti_color or args.opponent_uci):
                 limit = chess.engine.Limit(nodes=args.nodes)
             elif args.tc:
                 limit = chess.engine.Limit(white_clock=clocks[chess.WHITE], black_clock=clocks[chess.BLACK],
@@ -115,11 +117,11 @@ def play_game(args, start, opening_idx, opti_white, game_no, results_lock):
     game = chess.pgn.Game.from_board(board)  # sets the FEN header for non-standard starts
     game.headers["Event"] = "strength_match"
     game.headers["Round"] = str(game_no)
-    game.headers["White"] = "OptiChess" if opti_white else args.opp_label
-    game.headers["Black"] = args.opp_label if opti_white else "OptiChess"
+    game.headers["White"] = args.engine_label if opti_white else args.opp_label
+    game.headers["Black"] = args.opp_label if opti_white else args.engine_label
     game.headers["Result"] = result
     game.headers["Termination"] = reason
-    game.headers["TimeControl"] = args.tc or f"movetime {args.movetime}ms"
+    game.headers["TimeControl"] = args.tc or args.limit_label
     score = {"1-0": 1.0, "0-1": 0.0, "1/2-1/2": 0.5}[result]
     if not opti_white:
         score = 1.0 - score
@@ -141,11 +143,12 @@ def main():
     opp.add_argument("--stockfish")
     opp.add_argument("--opponent-uci", help="another opti_chess_cli.exe as opponent (run with 'uci', no "
                                             "strength limit): direct A/B match between two builds")
-    p.add_argument("--sf-elo", type=int, default=1800)
+    p.add_argument("--sf-elo", type=int, help="Stockfish UCI_Elo (default 1800; Stockfish only)")
     p.add_argument("--tc", default="10+0.1", help="base+inc in seconds; empty string to use --movetime")
     p.add_argument("--movetime", type=int, default=300, help="ms per move when --tc is empty")
     p.add_argument("--nodes", type=int, default=0,
-                   help="OptiChess searches this many iterations per move (no clock); Stockfish uses --movetime")
+                   help="OptiChess (and an --opponent-uci build) searches this many iterations per move "
+                        "(no clock); Stockfish uses --movetime")
     p.add_argument("--rounds", type=int, default=1, help="passes over the opening list (2 games per opening each)")
     p.add_argument("--openings", type=int, default=len(OPENINGS), help="use the first N openings")
     p.add_argument("--fens", help="start positions file (one FEN per line, text after ';' ignored) "
@@ -154,13 +157,24 @@ def main():
     p.add_argument("--max-plies", type=int, default=400)
     p.add_argument("--pgn", help="write all games to this PGN file")
     args = p.parse_args()
-    args.engine = [args.engine, "uci"]
     if args.opponent_uci:
-        args.stockfish, args.opp_label = [args.opponent_uci, "uci"], "Opponent"
+        if args.sf_elo is not None:
+            p.error("--sf-elo applies to --stockfish only")
+        # Name both sides after their binaries so the PGN tells the builds apart
+        args.engine_label = os.path.splitext(os.path.basename(args.engine))[0]
+        args.opp_label = os.path.splitext(os.path.basename(args.opponent_uci))[0]
+        if args.opp_label == args.engine_label:
+            args.engine_label, args.opp_label = "A_" + args.engine_label, "B_" + args.opp_label
+        args.stockfish = [args.opponent_uci, "uci"]
     else:
-        args.opp_label = f"Stockfish{args.sf_elo}"
+        args.sf_elo = 1800 if args.sf_elo is None else args.sf_elo
+        args.engine_label, args.opp_label = "OptiChess", f"Stockfish{args.sf_elo}"
+    args.engine = [args.engine, "uci"]
     if args.nodes:
-        args.tc = ""  # no clock: Stockfish plays --movetime, OptiChess --nodes
+        args.tc = ""  # no clock: both OptiChess builds play --nodes, Stockfish plays --movetime
+        args.limit_label = f"nodes {args.nodes}" + ("" if args.opponent_uci else f" vs movetime {args.movetime}ms")
+    else:
+        args.limit_label = f"tc {args.tc}" if args.tc else f"movetime {args.movetime}ms"
 
     if args.fens:
         with open(args.fens, encoding="utf-8") as f:
@@ -193,7 +207,7 @@ def main():
     reasons = {}
     for _, r, _ in outcomes:
         reasons[r] = reasons.get(r, 0) + 1
-    print(f"\nOptiChess vs {args.opp_label}, tc {args.tc or str(args.movetime) + 'ms/move'}, "
+    print(f"\n{args.engine_label} vs {args.opp_label}, {args.limit_label}, "
           f"{n} games in {time.time() - t0:.0f} s")
     print(f"+{wins} ={draws} -{losses}  score {sum(scores):.1f}/{n} = {100 * mean:.1f}%")
     print(f"Elo vs {args.opp_label}: {elo(mean):+.0f} (95% CI {elo(mean - 1.96 * se):+.0f} .. {elo(mean + 1.96 * se):+.0f})")
