@@ -55,13 +55,13 @@ Three defects compound this. Visit import (defect 1) starves the lines that reac
 
 ### 4.1 Measured search dynamics on S7 (added 2026-12-23)
 
-Backup is minimax, not a mean: after each descent, backup_value (call at exploration_diag.cpp:1637, consider_standpat false) sets the parent's value to its best child's value for the path (pick, exploration_diag.cpp:1731-1753). The stand-pat floor applies only in explore_new_move while some moves are still unexpanded (exploration_diag.cpp:1513-1515). This holds with g_search_value_propagation on, the default (exploration_diag.cpp:56); off, get_best_score_move is used (exploration_diag.cpp:1735). Selection multiplies a softmax of the child values by a top-5 rank bonus (x25, x8, x4, x3, x2, exploration_diag.cpp:3367) and an exploration term (N/n)^gamma (exploration_diag.cpp:3493).
+Backup is minimax, not a mean: after each descent, backup_value (call at exploration_diag.cpp:1637, consider_standpat false) sets the parent's value to its best child's value for the path (pick, exploration_diag.cpp:1731-1753). The stand-pat floor applies only in explore_new_move while some moves are still unexpanded and the side to move is not in check (exploration_diag.cpp:1513-1515, :1726-1727). This holds with g_search_value_propagation on, the default (exploration_diag.cpp:56); off, get_best_score_move is used (exploration_diag.cpp:1735). Selection multiplies a softmax of the child values by a top-5 rank bonus (x25, x8, x4, x3, x2, exploration_diag.cpp:3367) and an exploration term (N/n)^gamma (exploration_diag.cpp:3493).
 
 Measured with `OPTI_SOLVE_DIAG=1 OPTI_SOLVE_TRACE=2 OPTI_SEED=42 opti_chess_cli solve`, 500-iteration chunks, 12000 iterations (main) and 8000 (count+e256). "Expanded" = search nodes with _iterations > 0 (set to 1 at expansion); depth = shortest distance from the root in the graph, so it is not directly comparable with the nominal absolve depth. Timings taken with the diag on include the graph walk and are not used.
 
 | | main | count+e256 | absolve (alpha-beta + TT) |
 |---|---|---|---|
-| First expanded node where Black has lost a pawn | between 1001 and 1500, depth 9 | between 501 and 1000, depth 9 | |
+| First expanded node where Black has one pawn less | between 1001 and 1500, depth 9 | between 501 and 1000, depth 9 | |
 | Root value before the switch | +57 to +218 | +47 to +166 | +130 up to depth 20 |
 | Kb1 first in front, held to the end of the run | 9000 (value +622) | 5500 (+279), run to 8000 | depth 21, 12 ms cumulative |
 | Max expanded depth at the switch | 28 (already 28 at 7500) | 20 (already 20 at 5000) | 21 |
@@ -70,7 +70,7 @@ Measured with `OPTI_SOLVE_DIAG=1 OPTI_SOLVE_TRACE=2 OPTI_SEED=42 opti_chess_cli 
 
 What holds the selection back:
 - The early pawn wins at depth 9 are not forced: the minimax backup takes Black's refutation, so the root value stays at the level of a small heuristic edge. The forced pawn win only appears deep: absolve switches to Kb1 at depth 21. Main had expanded to depth 21 at 5000 iterations, 4000 before its switch; count+e256 reached depth 20 at 5000, 500 before; so depth alone is not the trigger; which line got the visits matters (next point). Hypothesis, not measured: the switch comes when the deep win along Kb1 is expanded and propagated by an exact refresh.
-- The three root moves transpose into the same subgraph (at the switch each root child has 4 to 7 parents, 1 to 3 at the start). Their values are identical to the unit for thousands of iterations (main: 204 / 204 / 204 from 6000 to 8500; count+e256: 47 / 47 / 47 at 5000). The softmax then gives no preference; the top-5 bonus goes in hash order (defect 12) and Kb1 gets the fewest root visits on main.
+- The three root moves transpose into the same subgraph (at the switch each root child has 4 to 7 parents, 1 to 3 at 500 iterations). Their values are identical to the unit for thousands of iterations (main: 204 / 204 / 204 from 6000 to 8500; count+e256: 47 / 47 / 47 at 5000). The softmax then gives no preference; the top-5 bonus goes in hash order (defect 12) and Kb1 gets the fewest root visits on main.
 - No prior helps before a pawn is won: the passed-pawn prior (is_passed_push, exploration_diag.cpp:3296-3315) cannot fire while all pawns are blocked; it can only fire in subtrees where a pawn is already won. Before that, only values and visit counts drive the selection.
 - Visit import (defect 1) keeps the shared children looking explored: count+e256, which removes it and refreshes 4x more often, reaches the switch with 1512 expanded nodes instead of 3915.
 - In node count the MCTS is not behind: 9000 iterations (main) or 5500 (count+e256) against 78670 alpha-beta nodes up to depth 21. The gap is the cost per node: absolve searches about 6.5 M nodes/s, the MCTS about 40000 iterations/s (from the 220-250 ms for 9000 iterations of section 4; quiescence and refresh in every iteration).
