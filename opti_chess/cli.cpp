@@ -571,6 +571,44 @@ static int cmd_solve(int argc, char** argv) {
         if (!ok) solved_at = -1;
         if (trace)
             cout << "trace " << done << " " << best << " " << root._deep_evaluation._value << endl;
+        // OPTI_SOLVE_DIAG=1: walk the graph from the root; "sel" = nodes the
+        // selection visited (_iterations > 0), "any" = every created node.
+        // Reports the max selected depth and the shallowest node where the
+        // opponent of the root side has lost a pawn.
+        if (getenv("OPTI_SOLVE_DIAG") != nullptr) {
+            const int opp_pawn = color == 1 ? b_pawn : w_pawn;
+            auto opp_pawns = [&](const Board& x) {
+                int n = 0;
+                for (int r = 0; r < 8; r++)
+                    for (int c = 0; c < 8; c++) n += x._array[r][c] == opp_pawn;
+                return n;
+            };
+            const int root_pawns = opp_pawns(b);
+            std::unordered_map<const Node*, int> seen;
+            vector<const Node*> frontier{ &root };
+            seen[&root] = 0;
+            int max_sel_depth = 0, win_sel_depth = -1, win_any_depth = -1, sel_nodes = 0;
+            for (int d = 0; !frontier.empty(); d++) {
+                vector<const Node*> next;
+                for (const Node* n : frontier) {
+                    const bool sel = n->_iterations.load() > 0;
+                    if (sel) { sel_nodes++; max_sel_depth = max(max_sel_depth, d); }
+                    if (opp_pawns(*n->_board) < root_pawns) {
+                        if (win_any_depth < 0) win_any_depth = d;
+                        if (sel && win_sel_depth < 0) win_sel_depth = d;
+                    }
+                    for (auto const& [m, link] : n->_children)
+                        if (link._node != nullptr && !seen.contains(link._node)) {
+                            seen[link._node] = d + 1;
+                            next.push_back(link._node);
+                        }
+                }
+                frontier.swap(next);
+            }
+            cout << "diag " << done << " best " << best << " value " << root._deep_evaluation._value
+                 << " nodes " << seen.size() << " sel_nodes " << sel_nodes << " max_sel_depth " << max_sel_depth
+                 << " pawn_win_sel_depth " << win_sel_depth << " pawn_win_any_depth " << win_any_depth << endl;
+        }
         // OPTI_SOLVE_TRACE_PATH=e3f2,c7d7: dump the edges under the node reached by these UCI moves
         if (const char* path = getenv("OPTI_SOLVE_TRACE_PATH"); path != nullptr && trace && done >= trace_from) {
             Node* n = &root;

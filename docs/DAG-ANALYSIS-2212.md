@@ -10,7 +10,7 @@
 
 ## 2. Method
 
-- One binary built from main 4b6d67d plus switches (all off = main, verified by identical NODES-500 results): OPTI_DAGX_EDGE_COUNT (parent adds 1 per visit through a linked transposition instead of the child's whole count, exploration_diag.cpp:1498), OPTI_DAGX_EDGE_SELECT (selection uses the edge visit count only, exploration_diag.cpp:3489), existing OPTI_DAG_EXACT_EVERY (exact refresh period), OPTI_TIE_RANK, OPTI_NO_DAG (tree mode).
+- One binary built from main 4b6d67d plus switches (all off = main: each change is gated on g_tt_node_dag and its flag and falls back to the original expression; NODES-500 results are identical as well): OPTI_DAGX_EDGE_COUNT (parent adds 1 per visit through a linked transposition instead of the child's whole count, exploration_diag.cpp:1498), OPTI_DAGX_EDGE_SELECT (selection uses the edge visit count only, exploration_diag.cpp:3489), existing OPTI_DAG_EXACT_EVERY (exact refresh period), OPTI_TIE_RANK, OPTI_NO_DAG (tree mode).
 - Puzzles: Puzzle.LichessBenchmark5000, NODES-500 seed 42 and TIME-100, run as two halves of 2500. McNemar with continuity correction against main, significant iff chi2 > 3.84.
 - Fine #70 ladder: opti_chess_cli solve, OPTI_SEED=42, up to 100000 iterations, steps S1 (closest to the end) to S7 (the initial position). "Solved at N" = the right move from iteration N and held until the end. "mate" = the root value is a proven mate score. Ladder FENs:
   - S1 `8/8/3p1k2/p2P1p2/P2P1P1K/8/8/8 w - - 20 11` (h4h5)
@@ -29,7 +29,7 @@
 |---|---|---|---|---|
 | 1 | Visit import through transpositions | Linking an existing child adds child->_iterations to the parent (exploration_diag.cpp:1498): a shared node visited 5000 times from another path makes the parent look explored, UCT starves the line | Ladder: removing it proves mates S1-S3, S5; S7 9000 -> 5500; S4 18000 -> 48500 (worse). Puzzles NODES-500: 4068, chi2 0.12 | 1 (with #2) |
 | 2 | Exact refresh cadence | refresh_graph_values (exploration_diag.cpp:672) runs every 1024 iterations, then max(1024, reach/32) (:858, :958), plus once at the end of each outer call; with 500-iteration chunks only the final refresh fires | OPTI_DAG_EXACT_EVERY=256: S4 18000 -> 11500; with #1: S4 14000 with mate, S5 1000 mate. Puzzles NODES-500 4065, chi2 0.16 | 1 (with #1) |
-| 3 | Selection on the shared node count | Selection uses max(edge visits, child->_iterations) (exploration_diag.cpp:3489); the edge-visit fix (branch dev/poiroux/dag-work-2212, 1d2e93a) switches it to edge visits | Edge-only selection re-explores shared nodes: S4 90000, S7 25000; repetition descents on S4 26 -> 471. Puzzles 4068, chi2 0.17. It is the half that turns the gtest red | Drop |
+| 3 | Selection on the shared node count | Selection uses max(edge visits, child->_iterations) (exploration_diag.cpp:3489); the edge-visit fix (branch dev/poiroux/dag-work-2212, 1d2e93a) switches it to edge visits | Edge-only selection re-explores shared nodes: S4 90000, S7 25000; repetition descents on S4 26 -> 471. Puzzles 4068, chi2 0.17. The full fix (both halves) turns the gtest red; count+e256, without this half, is red too; select alone was not run in the gtest | Drop |
 | 4 | Quiescence nodes not shared | Quiescence nodes are never registered in node_map ("No TT sharing", exploration_diag.cpp:3030) | S7 census at 22333 nodes: 2743 keys present more than once, up to 12 copies of one position; work duplicated, values not shared | 3 |
 | 5 | Leaves are heuristic, not proven | Refresh leaves take the quiescence value, partially expanded nodes a static stand-pat floor (refresh_graph_values) | Fine #70 stays at a heuristic +664 at 12000 iterations on main, never a mate score; see section 4 | 2 (needs design) |
 | 6 | Twofold repetition draw in search | search_repetition_limit = 2 (exploration_diag.cpp:160); the refresh scores a game-history repetition as a draw | Correct for a blocked ending but a graph value then depends on the path; the PV display loops into repetition. Not measured separately | 5 |
@@ -47,11 +47,33 @@ In theory, all pawns are blocked, so the game graph reduces to the king position
 
 In practice the DAG is a UCT search with heuristic leaves. A node receives a proven value only when its whole subtree is closed by mates, by captures leading to a won quiescence, or by repetitions. Most leaves keep a quiescence value, so the refresh propagates heuristic numbers (+664 on main at 12000 iterations) and never a mate score.
 
-Coverage is also limited. Main at 8000 iterations has 2720 map entries; at 12000 iterations it has 18204 distinct keys including duplicates. The search spends visits on many positions repeatedly.
+Coverage is also limited. Main at 8000 iterations has 2720 node_map entries. A census of all nodes at 12000 iterations, quiescence nodes included, found 18204 distinct keys; node_map never holds quiescence nodes, so the two counts measure different sets. The search spends visits on many positions repeatedly.
 
 The cost is about 20-30 microseconds per iteration (profile of a pawn ending: quiescence 42 %, refresh 20 %, selection 19 %). 9000 iterations on S7 take about 220-250 ms on main; count+e256 about 130 ms.
 
 Three defects compound this. Visit import (defect 1) starves the lines that reach a shared node from a second path. Refresh cadence (defect 2) delays the propagation of the values that do exist. Duplicated quiescence nodes (defect 4) waste work.
+
+### 4.1 Measured search dynamics on S7 (added 2026-12-23)
+
+Backup is minimax, not a mean: after each descent, backup_value (exploration_diag.cpp:1636) sets the parent's value to its best child's value for the path (pick, exploration_diag.cpp:1731-1753, with a stand-pat floor). Selection multiplies a softmax of the child values by a top-5 rank bonus (x25, x8, x4, x3, x2, exploration_diag.cpp:3367) and an exploration term (N/n)^gamma (exploration_diag.cpp:3493).
+
+Measured with `OPTI_SOLVE_DIAG=1 OPTI_SOLVE_TRACE=2 OPTI_SEED=42 opti_chess_cli solve`, 500-iteration chunks ("sel" = nodes with at least one selection visit):
+
+| | main | count+e256 | absolve (alpha-beta + TT) |
+|---|---|---|---|
+| First selected node where Black has lost a pawn | between 1001 and 1500, depth 9 | between 501 and 1000, depth 9 | |
+| Root value before the switch | +57 to +218 | +47 to +166 | +130 up to depth 20 |
+| Kb1 first in front (and held) | 9000 (value +622) | 5500 (+279) | depth 21, 12 ms cumulative |
+| Max selected depth at the switch | 28 | 20 | 21 |
+| Selected nodes at the switch | 3915 | 1512 | 78670 nodes searched, depths 1-21 summed |
+| Root visits just before the switch (b2 / a2 / b1) | 3819 / 2419 / 2262 | 2334 / 1358 / 1308 | |
+
+What holds the selection back:
+- The early pawn wins at depth 9 are not forced: the minimax backup takes Black's refutation, so the root value stays at the level of a small heuristic edge. The forced pawn win only appears around depth 20-21: absolve switches to Kb1 at depth 21, the MCTS when its selected depth reaches 20 (count+e256) or 28 (main).
+- The three root moves transpose into the same subgraph (each root child has 4 to 7 parents). Their values are identical to the unit for thousands of iterations (main: 204 / 204 / 204 from 6000 to 8500; count+e256: 47 / 47 / 47 at 5000). The softmax then gives no preference; the top-5 bonus goes in hash order (defect 12) and Kb1 gets the fewest root visits on main.
+- No prior helps: the passed-pawn prior never fires (all pawns blocked), so only values and visit counts drive the selection.
+- Visit import (defect 1) keeps the shared children looking explored: count+e256, which removes it and refreshes 4x more often, reaches the switch with 1512 selected nodes instead of 3915.
+- In node count the MCTS is not behind: 9000 iterations (main) or 5500 (count+e256) against 78670 alpha-beta nodes up to depth 21. The gap is the cost per node: absolve searches about 6.5 M nodes/s, the MCTS about 40000 iterations/s (quiescence and refresh in every iteration).
 
 What would give milliseconds: a dedicated graph solve for blocked pawn endings (enumerate king positions, retrograde analysis), or proof-number style leaves. That is a design change, not a fix.
 
@@ -107,7 +129,7 @@ Cells give the iterations until the move is solved and held to 100000; "no (move
 | tie | 500 mate | 1000 | 500 mate | 17000 | 5500 | 8000 | 6500 |
 | count+e256 | 500 mate | 1000 mate | 500 mate | 14000 mate | 1000 mate | 5000 | 5500 |
 
-gtest Endgame.Fine70ExactDagSolvesLadder: main green; both (edge-visit fix) red at its S1 (ladder S4); e256 alone: green, identical solved_at to main (18000, 1000, 7000, 9000); count+e256: red, ladder S4 plays e3d3 after 20000 iterations (S5 500, S6 5500, S7 5500). The gtest calls grogros_zero in 500-iteration chunks with its own parameters and picks the most explored child, while the ladder uses the solve CLI: count+e256 proves S4 at 14000 in the CLI but not within the gtest budget. Any candidate that keeps the count half must therefore pass this test before a merge; the test is not to be changed.
+gtest Endgame.Fine70ExactDagSolvesLadder: main green; both (edge-visit fix) red at its S1 (ladder S4); e256 alone: green, same gtest solved_at as main at gtest steps S1-S4 = ladder S4-S7 (18000, 1000, 7000, 9000; the gtest S2 value differs from the CLI ladder S5 value because the gtest runs its own parameters); count+e256: red, ladder S4 plays e3d3 after 20000 iterations (S5 500, S6 5500, S7 5500). The gtest calls grogros_zero in 500-iteration chunks with its own parameters and picks the most explored child, while the ladder uses the solve CLI: count+e256 proves S4 at 14000 in the CLI but not within the gtest budget. Any candidate that keeps the count half must therefore pass this test before a merge; the test is not to be changed.
 
 ## 6. Proposed correction order
 
