@@ -1494,7 +1494,7 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 		_nodes += 1;
 	}
 	// Default: import the shared child's whole count, visits made through
-	// other parents included. OPTI_DAGX_EDGE_COUNT: count one visit instead
+	// other parents included. OPTI_DAGX_EDGE_COUNT: count one visit instead.
 	_iterations += (g_tt_node_dag && g_dagx_edge_count) ? 1 : (int)child->_iterations;
 
 	// Have all moves already been explored?
