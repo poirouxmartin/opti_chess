@@ -7,13 +7,14 @@
 - TIME-100: not conclusive. The machine was shared with a local LLM server; two runs of main gave 3940 and 4000 (chi2 20.7 between them) and the score follows the node total of each run, not the configuration (section 5.2).
 - Fine #70 ladder, strict criterion of 2026-12-24 (section 2): main finds Kb1 at 13500 iterations (665 ms), +868 against +49 for the best other move; before that, from about 9000, Kb1 was already first but Kb2 and Ka2 sat at +204, which does not count. Dropping the visit import together with a 4x more frequent exact refresh (count+e256) finds every step S1-S7 within 6000 iterations (S7: 6000, 121 ms, +440 against 0). The selection half of the edge-visit fix hurts S4 and S7. Tree mode fails S4-S7 at 100000 iterations.
 - Why Fine #70 is not solved in milliseconds: section 4.
-- Decision of 2026-12-24: count+e256 is adopted as the default DAG search (section 8). Elsewhere in this document "main" means the engine before that change.
+- Decision of 2026-12-24: count+e256 is adopted as the default DAG search (section 8). Elsewhere in this document "main" means the engine before that change, except in section 9.
+- DAG vs tree match (section 9): over 1600 games DAG mode scores 46.4 %, -25 Elo (95 % CI -38 to -11). Tree mode stays the UCI default.
 
 ## 2. Method
 
 - One binary built from main 4b6d67d plus switches (all off = main: each change is gated on g_tt_node_dag and its flag and falls back to the original expression; NODES-500 results are identical as well): OPTI_DAGX_EDGE_COUNT (parent adds 1 per visit through a linked transposition instead of the child's whole count, exploration_diag.cpp:1498), OPTI_DAGX_EDGE_SELECT (selection uses the edge visit count only, exploration_diag.cpp:3489), existing OPTI_DAG_EXACT_EVERY (exact refresh period), OPTI_TIE_RANK, OPTI_NO_DAG (tree mode).
 - Puzzles: Puzzle.LichessBenchmark5000, NODES-500 seed 42 and TIME-100, run as two halves of 2500. McNemar with continuity correction against main, significant iff chi2 > 3.84.
-- Fine #70 ladder: opti_chess_cli solve, OPTI_SEED=42, up to 100000 iterations, steps S1 (closest to the end) to S7 (the initial position). "Found at N" (strict criterion, Martin 2026-12-24, replaces "right move from N" used before): at every 500-iteration checkpoint from N to the end, every legal root move is expanded, the most explored root move is a winning move valued >= +400 and every other non-winning root move is valued below +200, so the engine holds no drawing move as winning. At S7 the only winning move is Kb1, so Kb1 >= +400 and every other move < +200. At S1-S6 the winning moves are those Stockfish 17.1 finds winning (20 s, MultiPV 8; decision of 2026-12-24, can be changed): other mating moves may exceed +400, moves Stockfish holds as drawn must stay below +200. At S3 Black is to move and every Black move is mated: found = White's value >= +400 after every Black move. Ladder FENs and Stockfish winning moves:
+- Fine #70 ladder: opti_chess_cli solve, OPTI_SEED=42, up to 100000 iterations, steps S1 (closest to the end) to S7 (the initial position). "Found at N" (strict criterion, Martin 2026-12-24, replaces "right move from N" used before): at every 500-iteration checkpoint from N to the end, every legal root move is expanded, the most explored root move is a winning move valued >= +400 and every other non-winning root move is valued below +200, so the engine holds no drawing move as winning. At S7 the only winning move is Kb1, so Kb1 >= +400 and every other move < +200. At S1-S6 the winning moves are those Stockfish 17.1 finds winning (20 s, MultiPV 8; rule confirmed on 2026-12-24, can be changed): other mating moves may exceed +400, moves Stockfish holds as drawn must stay below +200. At S3 Black is to move and every Black move is mated: found = White's value >= +400 after every Black move. Ladder FENs and Stockfish winning moves:
   - S1 `8/8/3p1k2/p2P1p2/P2P1P1K/8/8/8 w - - 20 11` (h4h5; g3, h3 draw)
   - S2 `8/4k3/3p4/p2P1p2/P2P1P2/6K1/8/8 w - - 18 10` (g3h4; all others draw)
   - S3 `8/3k4/3p4/p2P1p2/P2P1P2/6K1/8/8 b - - 17 9` (black to move, every move loses)
@@ -136,7 +137,7 @@ gtests under the strict criterion (helper fine70_found, opti_chess/tests/unit_te
 
 ## 6. Proposed correction order
 
-1. DONE 2026-12-24 (section 8). Count half of the edge-visit fix together with a shorter refresh period (count+e256): best strict ladder (every step within 6000 iterations, S7 in 121 ms against 665 ms on main), puzzles unchanged at NODES-500, Fine #70 gtests green under the strict criterion. A DAG vs tree match is still to be run.
+1. DONE 2026-12-24 (section 8). Count half of the edge-visit fix together with a shorter refresh period (count+e256): best strict ladder (every step within 6000 iterations, S7 in 121 ms against 665 ms on main), puzzles unchanged at NODES-500, Fine #70 gtests green under the strict criterion. The DAG vs tree match is in section 9: DAG mode is about 25 Elo weaker.
 2. DONE 2026-12-24: selection half (edge-only selection) dropped.
 3. Tie rank (OPTI_TIE_RANK) as a cheap follow-up, separately measured.
 4. Stalemate scoring and quiescence node sharing (defects 10, 4).
@@ -158,3 +159,37 @@ gtests under the strict criterion (helper fine70_found, opti_chess/tests/unit_te
 - Time for the same number of iterations, new/old, median of 4 interleaved runs, after 2000 and 10000 iterations: middlegame 1.06 and 1.10, Kiwipete 1.03 and 1.09, rook ending 1.01 and 1.31, Fine #70 1.09 and 0.90.
 - Match new vs old, both in DAG mode (OPTI_DAG=1), 2+0.02, 400 games: +166 =67 -167, 49.9 %, -1 Elo (95 % CI -32 to +30). No measurable gain or loss in games.
 - Known limit: the first refresh of each call comes after 256 iterations whatever the graph size, so callers that re-enter a large tree in chunks of 256 iterations or more pay one extra refresh per chunk (`solve`).
+
+## 9. DAG vs tree match (2026-12-24)
+
+Setup: main f4a3ce1, one binary (CI build) on both sides, DAG side with OPTI_DAG=1, tree side with the defaults. 3 s + 0.03 s per move, one thread per engine, 4 games at once, each start position played with both colours. 400 openings (10 plies of near-best random moves, at most 60 cp for either side) and 400 endgames (from Stockfish self-play, at most 20 points of non-pawn material in total, at most 250 cp for either side), all generated with Stockfish 17 at depth 14. The number of games (1600) was fixed in advance. The pair of games from one position is one sample for the margin.
+
+| Set | Games | DAG wins / draws / losses | DAG score | Elo (95 % CI) | z |
+|---|---|---|---|---|---|
+| Openings | 800 | 314 / 122 / 364 | 46.9 % | -22 (-43 to -1) | -2.1 |
+| Endgames | 800 | 258 / 220 / 322 | 46.0 % | -28 (-45 to -11) | -3.2 |
+| All | 1600 | 572 / 342 / 686 | 46.4 % | -25 (-38 to -11) | -3.6 |
+
+DAG mode is weaker than tree mode at this time control. The endgame set alone shows it clearly; the openings result is close to the edge of its margin.
+
+Time per move: both sides use the same clock, so the time per move is equal and the cost of the DAG appears as fewer nodes.
+
+| Set | ms per move, DAG / tree | Nodes per move, DAG / tree | Nodes per second |
+|---|---|---|---|
+| Openings | 72.8 / 72.1 | 6058 / 6515 | -8 % |
+| Endgames | 86.1 / 85.9 | 8161 / 9362 | -13 % |
+
+Time for the same number of iterations, measured separately after the match with OPTI_SEED=42 (one search at a time, modes interleaved, best of 2 runs, geometric mean of the DAG/tree ratio per position, 95 % CI):
+
+| Set | 500 iterations (60 positions) | 5000 iterations (24 positions) |
+|---|---|---|
+| Openings | 1.07 (1.03 to 1.12) | 1.04 (1.01 to 1.08) |
+| Endgames | 1.16 (1.09 to 1.23) | 1.32 (1.27 to 1.38) |
+
+Notes and limits:
+
+- 38 games ended on time (22 lost by DAG, 16 by tree), 34 of them between games 201 and 600. The machine was shared with other work; a temporary load is a likely cause but was not verified. Without the pairs that contain such a game (1544 games left): openings -19 (-39 to +2), endgames -29 (-47 to -12), all -24 (-38 to -10). The openings result alone is then not significant.
+- No illegal move, and no game reached the 400-ply limit.
+- How much of the loss comes from the lower speed and how much from the choice of moves was not measured. A match at equal iterations would separate the two.
+- One fast time control only. The better Fine #70 ladder in DAG mode (section 5.3) concerns blocked pawn endings and does not contradict this result.
+- No engine change and no change of default follow from this match: tree mode stays the UCI default.
