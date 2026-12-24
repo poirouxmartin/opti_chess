@@ -16,7 +16,9 @@
 #include "useful_functions.h"
 #include "puzzle.h"
 #include "stockfish_adapter.h"
+#include "uci.h"
 #include <chrono>
+#include <climits>
 #include <algorithm>
 #include <unordered_set>
 #include <vector>
@@ -7078,6 +7080,28 @@ TEST(Puzzle, OFFvsDAG_Puzzles) {
 	EXPECT_GT(off_solved, 0);
 }
 
+// Fine #70 "found" criterion (Martin, 2026-12-24): the most explored root move
+// is a winning move (per Stockfish 17.1) valued >= +400 for the side to move, and
+// every non-winning root move stays below +200, so the engine holds no drawing
+// move as winning. Other winning moves may score high.
+static bool fine70_found(Node& root, const Board& b, const vector<string>& winners, string& played, int& win_v, int& other_v) {
+	auto is_winner = [&](const string& mv) {
+		for (const string& w : winners) if (mv == w) return true;
+		return false;
+	};
+	played = move_to_uci(b, root.get_most_explored_child_move());
+	win_v = INT_MIN;
+	other_v = INT_MIN;
+	for (auto const& [m, link] : root._children) {
+		if (link._node == nullptr) continue;
+		const string mv = move_to_uci(b, m);
+		const int v = link._node->_deep_evaluation._value * b.get_color();
+		if (mv == played) win_v = v;
+		else if (!is_winner(mv)) other_v = max(other_v, v);
+	}
+	return is_winner(played) && win_v >= 400 && other_v < 200;
+}
+
 // Fine #70 (Lasker-Reichhelm) worked backwards from the end of the winning line
 // (Tests.txt:1822-1825, 901-904): the easy steps must be solved within a small
 // budget (same search as opti_chess_cli solve: DAG on, 500 iteration chunks).
@@ -7095,12 +7119,6 @@ TEST(Endgame, Fine70LadderEasySteps) {
 		{ "8/8/3p1k2/p2P1p2/P2P1P1K/8/8/8 w - - 20 11", "h4h5", 2000 },
 		{ "8/4k3/3p4/p2P1p2/P2P1P2/6K1/8/8 w - - 18 10", "g3h4", 2000 },
 	};
-	auto uci = [](const Move& m) {
-		string s;
-		s += char('a' + m.start_col); s += char('1' + m.start_row);
-		s += char('a' + m.end_col); s += char('1' + m.end_row);
-		return s;
-	};
 	const bool prev_dag = g_tt_node_dag;
 	g_tt_node_dag = true;
 	for (const Step& st : steps) {
@@ -7113,9 +7131,10 @@ TEST(Endgame, Fine70LadderEasySteps) {
 		Node root(&b);
 		for (int done = 0; done < st.max_iters; done += 500)
 			root.grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 500, 10, nullptr, nullptr, 0);
-		const Move best = root.get_most_explored_child_move();
-		EXPECT_EQ(uci(best), st.expected) << st.fen;
-		EXPECT_GT(root._deep_evaluation._value * b.get_color(), 50) << st.fen;
+		string played;
+		int win_v = 0, other_v = 0;
+		EXPECT_TRUE(fine70_found(root, b, { st.expected }, played, win_v, other_v))
+			<< st.fen << " played " << played << " value " << win_v << " best other " << other_v;
 		recycle_detached_node(&root);
 	}
 	g_tt_node_dag = prev_dag;
@@ -7143,20 +7162,15 @@ TEST(Endgame, Fine70ExactDagSolvesLadder) {
 
 	struct Step { const char* fen; vector<string> expected; int max_iters; };
 	const Step steps[] = {
-		{ "8/2k5/3p4/p2P1p2/P2P1P2/4K3/8/8 w - - 14 8", {"e3f2", "e3f3"}, 20000 },
-		{ "8/8/1k1p4/p2P1p2/P2P1P2/3K4/8/8 w - - 12 7", {"d3e3", "d3e2"}, 20000 },
-		{ "8/2k5/3p4/p2P1p2/P2P1P2/8/3K4/8 w - - 10 6", {"d2d3"}, 20000 },
+		// Winning moves per Stockfish 17.1 (mate scores); every other move is a draw
+		{ "8/2k5/3p4/p2P1p2/P2P1P2/4K3/8/8 w - - 14 8", {"e3f2", "e3f3", "e3d3"}, 20000 },
+		{ "8/8/1k1p4/p2P1p2/P2P1P2/3K4/8/8 w - - 12 7", {"d3e3", "d3e2", "d3c4", "d3d2", "d3c2"}, 20000 },
+		{ "8/2k5/3p4/p2P1p2/P2P1P2/8/3K4/8 w - - 10 6", {"d2d3", "d2d1"}, 20000 },
 		{ "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1", {"a1b1"}, 40000 },
 	};
 	// Each step starts from reset pools, which NodeBuffer::reset() returns to their freshly
 	// initialised state, so the result no longer depends on the tests run before this one
 	// (see Search.ResetPoolsMakeSearchHistoryIndependent).
-	auto uci = [](const Move& m) {
-		string s;
-		s += char('a' + m.start_col); s += char('1' + m.start_row);
-		s += char('a' + m.end_col); s += char('1' + m.end_row);
-		return s;
-	};
 	for (const Step& st : steps) {
 		monte_node_buffer.reset();
 		monte_board_buffer.reset();
@@ -7166,24 +7180,21 @@ TEST(Endgame, Fine70ExactDagSolvesLadder) {
 		b.from_fen(st.fen);
 		Node root(&b);
 		const bool trace = getenv("OPTI_TEST_TRACE") != nullptr;
-		auto is_expected = [&](const string& mv) {
-			for (const string& e : st.expected) if (mv == e) return true;
-			return false;
-		};
 		int solved_at = -1;
+		string played;
+		int win_v = 0, other_v = 0;
+		bool found = false;
 		for (int done = 0; done < st.max_iters; done += 500) {
 			root.grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 500, 10, nullptr, nullptr, 0);
-			const string mv = uci(root.get_most_explored_child_move());
-			if (!is_expected(mv)) solved_at = -1;
+			found = fine70_found(root, b, st.expected, played, win_v, other_v);
+			if (!found) solved_at = -1;
 			else if (solved_at < 0) solved_at = done + 500;
 			if (trace)
-				cout << "trace " << done + 500 << " " << mv << " " << root._deep_evaluation._value << endl;
+				cout << "trace " << done + 500 << " " << played << " " << win_v << " other " << other_v << endl;
 		}
-		const string best = uci(root.get_most_explored_child_move());
-		cout << "  " << st.fen << " best " << best << " solved_at " << solved_at << endl;
-		const bool found = is_expected(best);
-		EXPECT_TRUE(found) << st.fen << " played " << best;
-		EXPECT_GT(root._deep_evaluation._value * b.get_color(), 50) << st.fen;
+		cout << "  " << st.fen << " best " << played << " value " << win_v << " best other " << other_v
+		     << " solved_at " << solved_at << endl;
+		EXPECT_TRUE(found) << st.fen << " played " << played << " value " << win_v << " best other " << other_v;
 		recycle_detached_node(&root);
 	}
 	monte_node_buffer.reset();
@@ -7260,7 +7271,8 @@ TEST(Search, ResetPoolsMakeSearchHistoryIndependent) {
 		monte_node_buffer.init(ps.node_length);
 	}
 
-	// Fine #70 ladder (docs/BENCHMARKS.md, S1..S7): every listed winning move is accepted.
+	// Fine #70 ladder (docs/BENCHMARKS.md, S1..S7): the listed moves are every winning move per
+	// Stockfish 17.1; a pass is the fine70_found criterion (winner >= +400, every other move < +200).
 	struct EndgamePos {
 		const char* fen;
 		const char* name;
@@ -7269,9 +7281,9 @@ TEST(Search, ResetPoolsMakeSearchHistoryIndependent) {
 
 	const EndgamePos positions[] = {
 		{ "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1",       "S7 Fine #70",   { "Kb1" } },
-		{ "8/2k5/3p4/p2P1p2/P2P1P2/8/3K4/8 w - - 10 6",    "S6",            { "Kd3" } },
-		{ "8/8/1k1p4/p2P1p2/P2P1P2/3K4/8/8 w - - 12 7",    "S5",            { "Ke3", "Ke2" } },
-		{ "8/2k5/3p4/p2P1p2/P2P1P2/4K3/8/8 w - - 14 8",    "S4",            { "Kf3", "Kf2" } },
+		{ "8/2k5/3p4/p2P1p2/P2P1P2/8/3K4/8 w - - 10 6",    "S6",            { "Kd3", "Kd1" } },
+		{ "8/8/1k1p4/p2P1p2/P2P1P2/3K4/8/8 w - - 12 7",    "S5",            { "Ke3", "Ke2", "Kc4", "Kd2", "Kc2" } },
+		{ "8/2k5/3p4/p2P1p2/P2P1P2/4K3/8/8 w - - 14 8",    "S4",            { "Kf3", "Kf2", "Kd3" } },
 		{ "8/4k3/3p4/p2P1p2/P2P1P2/6K1/8/8 w - - 18 10",   "S2",            { "Kh4" } },
 		{ "8/8/3p1k2/p2P1p2/P2P1P1K/8/8/8 w - - 20 11",    "S1",            { "Kh5" } },
 	};
@@ -7289,11 +7301,11 @@ TEST(Search, ResetPoolsMakeSearchHistoryIndependent) {
 
 		Board resolve_b;
 		resolve_b.from_fen(pos.fen);
-		vector<Move> expected;
+		vector<string> winners;
 		for (const char* san : pos.expected_san) {
 			const Move m = resolve_san(resolve_b, san);
 			ASSERT_FALSE(m.is_null_move()) << pos.name << ": " << san << " is not legal";
-			expected.push_back(m);
+			winners.push_back(move_to_uci(resolve_b, m));
 		}
 
 		cout << "\n" << pos.name << " (" << pos.expected_san[0] << "):" << endl;
@@ -7333,8 +7345,9 @@ TEST(Search, ResetPoolsMakeSearchHistoryIndependent) {
 					0.005, 5.0, 1.10, iters_to_do, 10);
 
 				Move chosen = root->get_most_explored_child_move();
-				bool pass = false;
-				for (const Move& e : expected) if (chosen == e) pass = true;
+				string played;
+				int win_v = 0, other_v = 0;
+				const bool pass = fine70_found(*root, *root_board, winners, played, win_v, other_v);
 				int eval = root->_deep_evaluation._value;
 				if (pass) {
 					passes[mode]++;
@@ -7348,6 +7361,7 @@ TEST(Search, ResetPoolsMakeSearchHistoryIndependent) {
 				     << " | move=" << root_board->move_label(chosen)
 				     << " " << (pass ? "PASS" : "FAIL")
 				     << " eval=" << eval
+				     << " move_value=" << win_v << " best_other=" << other_v
 				     << " nodes=" << root->_nodes
 				     << " iters=" << root->_iterations
 				     << endl;

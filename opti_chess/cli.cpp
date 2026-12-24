@@ -4,6 +4,7 @@
 #include "zobrist.h"
 #include "uci.h"
 #include <chrono>
+#include <climits>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -551,6 +552,7 @@ static int cmd_solve(int argc, char** argv) {
     const double t0 = now_s();
     long long solved_at = -1;
     double solved_ms = 0;
+    int solved_win = 0, solved_other = 0;
     int done = 0;
     string best = "0000";
     int value = 0;
@@ -566,8 +568,23 @@ static int cmd_solve(int argc, char** argv) {
         const Move bm = root.get_most_explored_child_move();
         best = bm.is_null_move() ? string("0000") : move_to_uci(b, bm);
         value = root._deep_evaluation._value * color;
-        const bool ok = is_expected(best) && value >= min_value;
-        if (ok && solved_at < 0) { solved_at = done; solved_ms = (now_s() - t0) * 1000.0; }
+        // Found (Martin, 2026-12-24): the played move is an expected (winning)
+        // move valued >= min_value and every other root move stays below
+        // kNotWinningMax, so the engine holds no other move as winning.
+        // expected "-": the side to move is lost, every move must leave the
+        // opponent >= min_value.
+        constexpr int kNotWinningMax = 200;
+        int win_v = INT_MIN, other_v = INT_MIN;
+        for (auto const& [m, link] : root._children) {
+            if (link._node == nullptr) continue;
+            const int v = link._node->_deep_evaluation._value * color;
+            if (expected == "-") win_v = max(win_v, v);
+            else if (move_to_uci(b, m) == best) win_v = v;
+            else if (!is_expected(move_to_uci(b, m))) other_v = max(other_v, v);
+        }
+        const bool ok = expected == "-" ? win_v != INT_MIN && -win_v >= min_value
+                                        : is_expected(best) && win_v >= min_value && other_v < kNotWinningMax;
+        if (ok && solved_at < 0) { solved_at = done; solved_ms = (now_s() - t0) * 1000.0; solved_win = win_v; solved_other = other_v; }
         if (!ok) solved_at = -1;
         if (trace)
             cout << "trace " << done << " " << best << " " << root._deep_evaluation._value << endl;
@@ -658,7 +675,8 @@ static int cmd_solve(int argc, char** argv) {
     }
     const double total_ms = (now_s() - t0) * 1000.0;
     if (solved_at >= 0)
-        cout << "solved iters " << solved_at << " ms " << (long long)solved_ms;
+        cout << "solved iters " << solved_at << " ms " << (long long)solved_ms
+             << " win " << solved_win << " other " << solved_other;
     else
         cout << "unsolved";
     cout << " | final best " << best << " value " << value << " iters " << done
