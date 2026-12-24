@@ -15,7 +15,7 @@ Conventions:
 |---|---|---|---|
 | `OPTI_SEED` | `zobrist.cpp` | unset: random per process | Seeds the Zobrist key generator (`atoi`), which makes node counts reproducible. `cli.cpp` and `selfplay.cpp` set it to `42` in `main` when it is unset; the GUI and the tests do not. |
 | `OPTI_NO_DAG` | `cli.cpp` | unset: DAG on | Set: `search` and `solve` run the pure tree search. Not read by `PuzzleRunner::run`, which forces the DAG on for the length of the call: `bench`, UCI `go` and the puzzle tests always use the DAG. The GUI uses its own toggle (`O`). |
-| `OPTI_DAG_EXACT_EVERY` | `exploration_diag.cpp` | `0` | Iterations between two exact refreshes of the DAG values (`refresh_graph_values`). `0` = `max(1024, reachable nodes / 32)`. The refresh runs in DAG mode only, not under the shared tree, plus once at the end of the outermost call. |
+| `OPTI_DAG_EXACT_EVERY` | `exploration_diag.cpp` | `0` | Iterations between two exact refreshes of the DAG values (`refresh_graph_values`). `0` = `max(256, reachable nodes / 32)`. The refresh runs in DAG mode only, not under the shared tree, plus once at the end of the outermost call. |
 | `OPTI_TT_MAIN` | `cli.cpp` (`search`), `puzzle.cpp` (per run), `gui.cpp` | unset: off | Set: use the transposition table in the main search (`g_tt_main_search`). In the GUI it is applied at the start of an analysis and can be toggled with `I`. |
 | `OPTI_NOTT` | `zobrist.cpp` | unset | Set: `TranspositionTable::probe` always misses (A/B isolation of the table). |
 | `OPTI_VALUE_PROP` | `exploration_diag.cpp` | on | `=0` restores the legacy ranking (`get_best_score_move`) instead of the value-argmax backup. |

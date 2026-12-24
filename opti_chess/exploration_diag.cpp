@@ -69,8 +69,14 @@ long long g_parent_ref_drops = 0; // read by cli diagnostics; no writer since OP
 // move has no child yet. 2: never (best explored child only).
 int g_standpat_mode = [] { const char* e = getenv("OPTI_STANDPAT_MODE"); return e ? atoi(e) : 0; }();
 // Exact DAG refresh: see refresh_graph_values.
-// OPTI_DAG_EXACT_EVERY = iterations between refreshes (0 = max(1024, reach / 32)).
+// OPTI_DAG_EXACT_EVERY = iterations between refreshes (0 = max(DAG_REFRESH_MIN, reach / 32)).
 int g_dag_exact_every = [] { const char* e = getenv("OPTI_DAG_EXACT_EVERY"); return e ? atoi(e) : 0; }();
+constexpr int DAG_REFRESH_MIN = 256;
+// Fixed on small graphs (docs/DAG-ANALYSIS-2212.md section 5), growing with the graph so the
+// amortised cost stays about 32 nodes per iteration
+int dag_refresh_period(long long last_reach) {
+	return g_dag_exact_every > 0 ? g_dag_exact_every : (int)max((long long)DAG_REFRESH_MIN, last_reach / 32);
+}
 // Near the 50-move rule the value depends on the clock: no sharing across clocks there
 constexpr int DAG_CLOCK_SPLIT = 70;
 inline uint64_t dag_key(const Board& b) {
@@ -850,7 +856,7 @@ void Node::grogros_zero(BoardBuffer* board_buffer, Evaluator* eval, const double
 	// Exploration
 	if (g_shared_trace) t_dbg_descents = 0;
 	// DAG mode: exact refresh every exact_next iterations (outermost frame only)
-	int exact_since = 0, exact_next = g_dag_exact_every > 0 ? g_dag_exact_every : 1024;
+	int exact_since = 0, exact_next = dag_refresh_period(0);
 	while (iterations > 0) {
 		if (g_shared_trace) t_dbg_descents++;
 
@@ -948,9 +954,7 @@ void Node::grogros_zero(BoardBuffer* board_buffer, Evaluator* eval, const double
 		if (g_tt_node_dag && !g_shared_tree && g_dag_recursion_depth == 1 && ++exact_since >= exact_next) {
 			const int reach = refresh_graph_values(this, *base_path_history);
 			exact_since = 0;
-			// Fixed 1024 on small graphs (Fine #70 S1: 7000 iterations vs 24500 with reach / 8),
-			// growing with the graph so the amortised cost stays about 32 nodes per iteration
-			exact_next = g_dag_exact_every > 0 ? g_dag_exact_every : max(1024, reach / 32);
+			exact_next = dag_refresh_period(reach);
 		}
 	}
 
@@ -1488,9 +1492,9 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 	else if (g_tt_node_dag && g_shared_tree) {
 		_nodes += 1;
 	}
-	// A linked shared node brings visits made through other parents: this
-	// descent is one visit of this node (layered DAG; default unchanged)
-	_iterations += (int)child->_iterations;
+	// DAG: this descent is one visit. A linked shared child keeps the visits made through
+	// its other parents; importing them made this node look explored and starved it.
+	_iterations += g_tt_node_dag ? 1 : (int)child->_iterations;
 
 	// Have all moves already been explored?
 	bool all_moves_explored = (get_fully_explored_children_count()) == _board->_got_moves;

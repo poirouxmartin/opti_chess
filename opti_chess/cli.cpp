@@ -4,6 +4,7 @@
 #include "zobrist.h"
 #include "uci.h"
 #include <chrono>
+#include <climits>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -24,7 +25,7 @@ static int usage() {
          << "       opti_chess_cli bench [iterations]\n"
          << "       opti_chess_cli uci\n"
          << "       opti_chess_cli search <iterations> [fen...]   (OPTI_NO_DAG=1: tree mode)\n"
-         << "       opti_chess_cli solve <max_iterations> <uci,uci|-> <min_value> <fen...>\n"
+         << "       opti_chess_cli solve <max_iterations> <uci,uci|-> <min_value> <fen...>   (winning moves | - = side to move lost)\n"
          << "       opti_chess_cli absolve <max_depth> <fen...>   (experimental alpha-beta + TT)\n";
     return 2;
 }
@@ -527,9 +528,12 @@ static int cmd_search(int argc, char** argv) {
 }
 
 // Time to solve: searches in chunks of 500 iterations up to max_iters and
-// reports the first chunk from which the most explored root move is one of
-// the expected UCI moves (comma list, "-" = any) with a value >= min_value
-// for the side to move, holding until the end. Exit code 0 = solved.
+// reports the first chunk from which the step is found, holding until the
+// end. Found: every legal root move is expanded, the most explored move is
+// one of the expected (winning) UCI moves (comma list) valued >= min_value
+// for the side to move, and every non-expected move is valued below +200.
+// "-" = the side to move is lost: every move leaves the opponent
+// >= min_value. Exit code 0 = solved.
 static int cmd_solve(int argc, char** argv) {
     if (argc < 6) return usage();
     const int max_iters = atoi(argv[2]);
@@ -544,6 +548,10 @@ static int cmd_solve(int argc, char** argv) {
     b.from_fen(fen);
     Node root(&b);
     const int color = b.get_color();
+    Board legal_board;
+    legal_board.from_fen(fen);
+    legal_board.get_moves();
+    const int n_legal = legal_board._got_moves;
     auto is_expected = [&](const string& mv) {
         if (expected == "-") return true;
         return ("," + expected + ",").find("," + mv + ",") != string::npos;
@@ -551,6 +559,7 @@ static int cmd_solve(int argc, char** argv) {
     const double t0 = now_s();
     long long solved_at = -1;
     double solved_ms = 0;
+    int solved_win = 0, solved_other = 0;
     int done = 0;
     string best = "0000";
     int value = 0;
@@ -566,11 +575,72 @@ static int cmd_solve(int argc, char** argv) {
         const Move bm = root.get_most_explored_child_move();
         best = bm.is_null_move() ? string("0000") : move_to_uci(b, bm);
         value = root._deep_evaluation._value * color;
-        const bool ok = is_expected(best) && value >= min_value;
-        if (ok && solved_at < 0) { solved_at = done; solved_ms = (now_s() - t0) * 1000.0; }
+        // Found (Martin, 2026-12-24): the played move is an expected (winning)
+        // move valued >= min_value and every other root move stays below
+        // kNotWinningMax, so the engine holds no other move as winning.
+        // expected "-": the side to move is lost, every move must leave the
+        // opponent >= min_value.
+        // Every legal root move must have a node: an unexpanded move is unchecked.
+        constexpr int kNotWinningMax = 200;
+        int win_v = INT_MIN, other_v = INT_MIN, expanded = 0;
+        for (auto const& [m, link] : root._children) {
+            if (link._node == nullptr) continue;
+            ++expanded;
+            const int v = link._node->_deep_evaluation._value * color;
+            if (expected == "-") win_v = max(win_v, v);
+            else if (move_to_uci(b, m) == best) win_v = v;
+            else if (!is_expected(move_to_uci(b, m))) other_v = max(other_v, v);
+        }
+        // "-": report the winner's (opponent's) minimum, positive when it wins.
+        if (expected == "-" && win_v != INT_MIN) win_v = -win_v;
+        const bool all_expanded = expanded == n_legal;
+        const bool ok = all_expanded && (expected == "-"
+                                             ? win_v != INT_MIN && win_v >= min_value
+                                             : is_expected(best) && win_v >= min_value && other_v < kNotWinningMax);
+        if (ok && solved_at < 0) { solved_at = done; solved_ms = (now_s() - t0) * 1000.0; solved_win = win_v; solved_other = other_v; }
         if (!ok) solved_at = -1;
         if (trace)
-            cout << "trace " << done << " " << best << " " << root._deep_evaluation._value << endl;
+            cout << "trace " << done << " " << best << " " << root._deep_evaluation._value
+                 << " win " << win_v << " other " << other_v << " expanded " << expanded << "/" << n_legal << endl;
+        // OPTI_SOLVE_DIAG=1: walk the graph from the root (depth = shortest
+        // distance); "exp" = expanded search nodes (_iterations > 0, set to 1
+        // at expansion), "any" = every created node. Reports the max expanded
+        // depth and the shallowest node where the opponent of the root side
+        // has one pawn less (a promotion would count too).
+        if (getenv("OPTI_SOLVE_DIAG") != nullptr) {
+            const int opp_pawn = color == 1 ? b_pawn : w_pawn;
+            auto opp_pawns = [&](const Board& x) {
+                int n = 0;
+                for (int r = 0; r < 8; r++)
+                    for (int c = 0; c < 8; c++) n += x._array[r][c] == opp_pawn;
+                return n;
+            };
+            const int root_pawns = opp_pawns(b);
+            std::unordered_map<const Node*, int> seen;
+            vector<const Node*> frontier{ &root };
+            seen[&root] = 0;
+            int max_sel_depth = 0, win_sel_depth = -1, win_any_depth = -1, sel_nodes = 0;
+            for (int d = 0; !frontier.empty(); d++) {
+                vector<const Node*> next;
+                for (const Node* n : frontier) {
+                    const bool sel = n->_iterations.load() > 0;
+                    if (sel) { sel_nodes++; max_sel_depth = max(max_sel_depth, d); }
+                    if (opp_pawns(*n->_board) < root_pawns) {
+                        if (win_any_depth < 0) win_any_depth = d;
+                        if (sel && win_sel_depth < 0) win_sel_depth = d;
+                    }
+                    for (auto const& [m, link] : n->_children)
+                        if (link._node != nullptr && !seen.contains(link._node)) {
+                            seen[link._node] = d + 1;
+                            next.push_back(link._node);
+                        }
+                }
+                frontier.swap(next);
+            }
+            cout << "diag " << done << " best " << best << " value " << root._deep_evaluation._value
+                 << " nodes " << seen.size() << " exp_nodes " << sel_nodes << " max_exp_depth " << max_sel_depth
+                 << " pawn_win_exp_depth " << win_sel_depth << " pawn_win_any_depth " << win_any_depth << endl;
+        }
         // OPTI_SOLVE_TRACE_PATH=e3f2,c7d7: dump the edges under the node reached by these UCI moves
         if (const char* path = getenv("OPTI_SOLVE_TRACE_PATH"); path != nullptr && trace && done >= trace_from) {
             Node* n = &root;
@@ -619,7 +689,9 @@ static int cmd_solve(int argc, char** argv) {
     }
     const double total_ms = (now_s() - t0) * 1000.0;
     if (solved_at >= 0)
-        cout << "solved iters " << solved_at << " ms " << (long long)solved_ms;
+        cout << "solved iters " << solved_at << " ms " << (long long)solved_ms
+             << " win " << solved_win << " other "
+             << (solved_other == INT_MIN ? string("-") : to_string(solved_other));
     else
         cout << "unsolved";
     cout << " | final best " << best << " value " << value << " iters " << done
