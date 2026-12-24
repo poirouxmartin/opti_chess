@@ -252,8 +252,24 @@ inline Evaluation deep_snapshot(const Node* node) {
 	return e;
 }
 
+// Prefilter of the search history: counts the keys of its positions by their low bits.
+// Slot 0 = position not in the history, no hash lookup (most children, every node).
+// Valid for the history of the running search root only (g_history_filter_owner).
+constexpr size_t HISTORY_FILTER_SIZE = 1024;
+thread_local uint16_t g_history_filter[HISTORY_FILTER_SIZE] = {};
+thread_local const PositionHistory* g_history_filter_owner = nullptr;
+
+inline void history_filter_start(const PositionHistory& history) {
+	std::fill(std::begin(g_history_filter), std::end(g_history_filter), (uint16_t)0);
+	for (auto const& [key, count] : history)
+		g_history_filter[key % HISTORY_FILTER_SIZE]++;
+	g_history_filter_owner = &history;
+}
+
 uint8_t position_history_count(const PositionHistory& path_history, Board& board) {
 	// _zobrist_key is already maintained incrementally by make_move()
+	if (&path_history == g_history_filter_owner && g_history_filter[board._zobrist_key % HISTORY_FILTER_SIZE] == 0)
+		return 0;
 	const auto it = path_history.find(board._zobrist_key);
 	return it == path_history.end() ? 0 : it->second;
 }
@@ -316,12 +332,14 @@ struct PathScope {
 		// _zobrist_key is already maintained incrementally by make_move()
 		_key = board._zobrist_key;
 		_history[_key]++;
+		if (&_history == g_history_filter_owner) g_history_filter[_key % HISTORY_FILTER_SIZE]++;
 		g_path_keys.push_back(_key);
 		g_path_hash ^= _key;
 	}
 	~PathScope() {
 		g_path_hash ^= _key;
 		g_path_keys.pop_back();
+		if (&_history == g_history_filter_owner) g_history_filter[_key % HISTORY_FILTER_SIZE]--;
 		unrecord_position_in_history(_history, _key);
 	}
 	PathScope(const PathScope&) = delete;
@@ -673,50 +691,54 @@ thread_local bool g_dag_skip_final_refresh = false;
 int refresh_graph_values(Node* root, const PositionHistory& game_history) {
 	g_dag_refresh_count++;
 	thread_local vector<Node*> nodes;
-	thread_local vector<Node*> stack;
-	thread_local robin_map<Node*, int> index;
 	thread_local GraphGame g;
 	thread_local GraphGameScratch s;
 	thread_local vector<int> value;
-	nodes.clear(); stack.clear(); index.clear(); g.clear();
+	nodes.clear(); g.clear();
 
-	// Walk from the root: index on first discovery
-	nodes.push_back(root);
-	index[root] = 0;
-	stack.push_back(root);
-	while (!stack.empty()) {
-		Node* n = stack.back();
-		stack.pop_back();
-		for (auto const& [move, link] : n->_children) {
-			Node* c = link._node;
-			if (c == nullptr || index.count(c)) continue;
-			index[c] = (int)nodes.size();
-			nodes.push_back(c);
-			stack.push_back(c);
+	// Nodes are numbered on first discovery, the number is kept in the node (_graph_epoch says
+	// for which refresh). One pass over the child maps: nodes[i] is graph node i.
+	static std::atomic<unsigned> epoch_counter{ 0 };
+	const unsigned epoch = ++epoch_counter;
+	auto index_of = [&](Node* n) {
+		if (n->_graph_epoch != epoch) {
+			n->_graph_epoch = epoch;
+			n->_graph_index = (int)nodes.size();
+			nodes.push_back(n);
 		}
-	}
-
-	// Build the game graph (indices are stable: nodes[i] <-> node i)
-	const int reach = (int)nodes.size();
-	g_dag_last_reach = reach;
-	for (int i = 0; i < reach; i++) {
+		return n->_graph_index;
+	};
+	index_of(root);
+	for (int i = 0; i < (int)nodes.size(); i++) {
 		Node* n = nodes[i];
-		int links = 0;
-		for (auto const& [move, link] : n->_children)
-			if (link._node != nullptr) links++;
 		// A repetition of a game-path position is a draw (root excluded: its key is in the history)
 		const bool history_draw = n != root && position_history_count(game_history, *n->_board) > 0;
-		const bool terminal = n->_is_terminal || links == 0 || history_draw;
-		if (terminal) {
-			g.add_node(n->_board->_player, true, false, history_draw ? 0 : n->_deep_evaluation._value);
+		// Never expanded by the search: its quiescence already gave its value, and the quiescence
+		// nodes below it (most of the graph) are private to it and do not change
+		const bool quiescence_leaf = n != root && n->_iterations <= 1;
+		const bool leaf = n->_is_terminal || history_draw || quiescence_leaf;
+		g.add_node(n->_board->_player, leaf, false, history_draw ? 0 : n->_deep_evaluation._value);
+		if (quiescence_leaf) continue;
+		int links = 0;
+		for (auto const& [move, link] : n->_children) {
+			if (link._node == nullptr) continue;
+			links++;
+			const int c = index_of(link._node);
+			if (!leaf) g.add_child(c);
+		}
+		if (leaf) continue;
+		if (links == 0) {
+			g.terminal[i] = 1;
 			continue;
 		}
 		// Stand pat: one more option when not every legal move has a child yet
-		const bool has_floor = n->_board->_got_moves > 0 && links < n->_board->_got_moves && n->_static_evaluation._evaluated;
-		g.add_node(n->_board->_player, false, has_floor, has_floor ? n->_static_evaluation._value : 0);
-		for (auto const& [move, link] : n->_children)
-			if (link._node != nullptr) g.add_child(index[link._node]);
+		if (links < n->_board->_got_moves && n->_static_evaluation._evaluated) {
+			g.has_floor[i] = 1;
+			g.payoff[i] = n->_static_evaluation._value;
+		}
 	}
+	const int reach = (int)nodes.size();
+	g_dag_last_reach = reach;
 
 	solve_graph_game(g, value, s);
 	for (int i = 0; i < reach; i++) {
@@ -805,13 +827,14 @@ void Node::grogros_zero(BoardBuffer* board_buffer, Evaluator* eval, const double
 	// Search root: the path stack starts here (ply 0), restored on exit
 	struct RootPathGuard {
 		size_t size; int base; uint64_t hash; int fortress; bool on;
-		~RootPathGuard() { if (on) { g_path_keys.resize(size); g_path_base = base; g_path_hash = hash; g_fortress_half_moves = fortress; } }
+		~RootPathGuard() { if (on) { g_history_filter_owner = nullptr; g_path_keys.resize(size); g_path_base = base; g_path_hash = hash; g_fortress_half_moves = fortress; } }
 	} _root_path{ g_path_keys.size(), g_path_base, g_path_hash, g_fortress_half_moves, path_history == nullptr };
 	if (path_history == nullptr) {
 		g_fortress_half_moves = _board->_half_moves_count;
 		g_path_base = (int)g_path_keys.size();
 		g_path_keys.push_back(_board->_zobrist_key);
 		g_path_hash = _board->_zobrist_key;
+		history_filter_start(*base_path_history);
 	}
 
 	// INITIALISATION

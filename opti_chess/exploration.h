@@ -328,6 +328,11 @@ public:
 	// even after reset_board() has cleared _board->_zobrist_key.
 	uint64_t _saved_zobrist = 0;
 
+	// Index of this node in the last graph refresh, valid when _graph_epoch is the
+	// epoch of that refresh (refresh_graph_values)
+	int _graph_index = -1;
+	unsigned _graph_epoch = 0;
+
 	// To add: evaluation?, node count?...
 
 	// Constructors
