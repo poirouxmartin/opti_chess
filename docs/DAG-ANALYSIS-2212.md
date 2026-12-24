@@ -5,21 +5,21 @@
 - Scope: general analysis of the transposition DAG search (mode g_tt_node_dag, default for the puzzle bench, opt-in for UCI via OPTI_DAG). No fix is decided here; each candidate is behind an experiment switch on branch dev/poiroux/dag-analysis-2212 (commit "chore(dag): add experiment switches for the DAG visit accounting").
 - Puzzles NODES-500 seed 42: no candidate changes the score significantly (main 4068/5000, every chi2 < 0.4).
 - TIME-100: not conclusive. The machine was shared with a local LLM server; two runs of main gave 3940 and 4000 (chi2 20.7 between them) and the score follows the node total of each run, not the configuration (section 5.2).
-- Fine #70 ladder: dropping the visit import (count half) proves mates at S1-S3 and S5 and solves S7 at 5500 iterations instead of 9000; combined with a 4x more frequent exact refresh (count+e256) every step S1-S5 is proven by a mate score. The selection half of the edge-visit fix hurts S4 and S7.
+- Fine #70 ladder, strict criterion of 2026-12-24 (section 2): main finds Kb1 at 13500 iterations (665 ms), +868 against +49 for the best other move; before that, from about 9000, Kb1 was already first but Kb2 and Ka2 sat at +204, which does not count. Dropping the visit import together with a 4x more frequent exact refresh (count+e256) finds every step S1-S7 within 6000 iterations (S7: 6000, 121 ms, +440 against 0). The selection half of the edge-visit fix hurts S4 and S7. Tree mode fails S4-S7 at 100000 iterations.
 - Why Fine #70 is not solved in milliseconds: section 4.
 
 ## 2. Method
 
 - One binary built from main 4b6d67d plus switches (all off = main: each change is gated on g_tt_node_dag and its flag and falls back to the original expression; NODES-500 results are identical as well): OPTI_DAGX_EDGE_COUNT (parent adds 1 per visit through a linked transposition instead of the child's whole count, exploration_diag.cpp:1498), OPTI_DAGX_EDGE_SELECT (selection uses the edge visit count only, exploration_diag.cpp:3489), existing OPTI_DAG_EXACT_EVERY (exact refresh period), OPTI_TIE_RANK, OPTI_NO_DAG (tree mode).
 - Puzzles: Puzzle.LichessBenchmark5000, NODES-500 seed 42 and TIME-100, run as two halves of 2500. McNemar with continuity correction against main, significant iff chi2 > 3.84.
-- Fine #70 ladder: opti_chess_cli solve, OPTI_SEED=42, up to 100000 iterations, steps S1 (closest to the end) to S7 (the initial position). "Solved at N" = the right move from iteration N and held until the end. "mate" = the root value is a proven mate score. Ladder FENs:
-  - S1 `8/8/3p1k2/p2P1p2/P2P1P1K/8/8/8 w - - 20 11` (h4h5)
-  - S2 `8/4k3/3p4/p2P1p2/P2P1P2/6K1/8/8 w - - 18 10` (g3h4)
-  - S3 `8/3k4/3p4/p2P1p2/P2P1P2/6K1/8/8 b - - 17 9` (black to move, white value >= 50)
-  - S4 `8/2k5/3p4/p2P1p2/P2P1P2/4K3/8/8 w - - 14 8` (e3f2 or e3f3)
-  - S5 `8/8/1k1p4/p2P1p2/P2P1P2/3K4/8/8 w - - 12 7` (d3e3 or d3e2)
-  - S6 `8/2k5/3p4/p2P1p2/P2P1P2/8/3K4/8 w - - 10 6` (d2d3)
-  - S7 `8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1` (a1b1, Fine #70, Lasker-Reichhelm 1901)
+- Fine #70 ladder: opti_chess_cli solve, OPTI_SEED=42, up to 100000 iterations, steps S1 (closest to the end) to S7 (the initial position). "Found at N" (strict criterion, Martin 2026-12-24, replaces "right move from N" used before): at every 500-iteration checkpoint from N to the end, the most explored root move is a winning move valued >= +400 and every other non-winning root move is valued below +200, so the engine holds no drawing move as winning. At S7 the only winning move is Kb1, so Kb1 >= +400 and every other move < +200. At S1-S6 the winning moves are those Stockfish 17.1 finds winning (20 s, MultiPV 8; decision of 2026-12-24, can be changed): other mating moves may exceed +400, moves Stockfish holds as drawn must stay below +200. At S3 Black is to move and every Black move is mated: found = White's value >= +400 after every Black move. Ladder FENs and Stockfish winning moves:
+  - S1 `8/8/3p1k2/p2P1p2/P2P1P1K/8/8/8 w - - 20 11` (h4h5; g3, h3 draw)
+  - S2 `8/4k3/3p4/p2P1p2/P2P1P2/6K1/8/8 w - - 18 10` (g3h4; all others draw)
+  - S3 `8/3k4/3p4/p2P1p2/P2P1P2/6K1/8/8 b - - 17 9` (black to move, every move loses)
+  - S4 `8/2k5/3p4/p2P1p2/P2P1P2/4K3/8/8 w - - 14 8` (e3f3, e3f2, e3d3; e3d2, e3e2 draw)
+  - S5 `8/8/1k1p4/p2P1p2/P2P1P2/3K4/8/8 w - - 12 7` (d3e3, d3e2, d3c4, d3d2, d3c2; d3c3 draws)
+  - S6 `8/2k5/3p4/p2P1p2/P2P1P2/8/3K4/8 w - - 10 6` (d2d3, d2d1; the six others draw)
+  - S7 `8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1` (a1b1 only, mate in 32; a1a2, a1b2 draw; Fine #70, Lasker-Reichhelm 1901)
   The gtest Endgame.Fine70ExactDagSolvesLadder steps S1..S4 are the ladder steps S4..S7.
 - Timings in ms were taken under parallel load and are indicative only.
 
@@ -27,9 +27,9 @@
 
 | # | Defect | Cause (code) | Measured impact | Proposed order |
 |---|---|---|---|---|
-| 1 | Visit import through transpositions | Linking an existing child adds child->_iterations to the parent (exploration_diag.cpp:1498): a shared node visited 5000 times from another path makes the parent look explored, UCT starves the line | Ladder: removing it proves mates S1-S3, S5; S7 9000 -> 5500; S4 18000 -> 48500 (worse). Puzzles NODES-500: 4068, chi2 0.12 | 1 (with #2) |
-| 2 | Exact refresh cadence | refresh_graph_values (exploration_diag.cpp:672) runs every 1024 iterations, then max(1024, reach/32) (:858, :958), plus once at the end of each outer call; with 500-iteration chunks only the final refresh fires | OPTI_DAG_EXACT_EVERY=256: S4 18000 -> 11500; with #1: S4 14000 with mate, S5 1000 mate. Puzzles NODES-500 4065, chi2 0.16 | 1 (with #1) |
-| 3 | Selection on the shared node count | Selection uses max(edge visits, child->_iterations) (exploration_diag.cpp:3489); the edge-visit fix (branch dev/poiroux/dag-work-2212, 1d2e93a) switches it to edge visits | Edge-only selection re-explores shared nodes: S4 90000, S7 25000; repetition descents on S4 26 -> 471. Puzzles 4068, chi2 0.17. The full fix (both halves) turns the gtest red; count+e256, without this half, is red too; select alone was not run in the gtest | Drop |
+| 1 | Visit import through transpositions | Linking an existing child adds child->_iterations to the parent (exploration_diag.cpp:1498): a shared node visited 5000 times from another path makes the parent look explored, UCT starves the line | Ladder, strict criterion (section 5.3): removing it finds S7 at 5500 instead of 13500, S3 at 3500 instead of 6000, S4 6000 instead of 6500. Puzzles NODES-500: 4068, chi2 0.12 | 1 (with #2) |
+| 2 | Exact refresh cadence | refresh_graph_values (exploration_diag.cpp:672) runs every 1024 iterations, then max(1024, reach/32) (:858, :958), plus once at the end of each outer call; with 500-iteration chunks only the final refresh fires | OPTI_DAG_EXACT_EVERY=256 alone: S4 6000, S7 not found (Kb1 >= +551 from 10500 but Kb2/Ka2 at +206 at the end); with #1 (count+e256): every step found within 6000, S7 6000. Puzzles NODES-500 4065, chi2 0.16 | 1 (with #1) |
+| 3 | Selection on the shared node count | Selection uses max(edge visits, child->_iterations) (exploration_diag.cpp:3489); the edge-visit fix (branch dev/poiroux/dag-work-2212, 1d2e93a) switches it to edge visits | Edge-only selection re-explores shared nodes: strict ladder S4 13000, S7 25000; repetition descents on S4 26 -> 471. Puzzles 4068, chi2 0.17. The full fix (both halves) turns the gtest red; count+e256, without this half, is red too; select alone was not run in the gtest | Drop |
 | 4 | Quiescence nodes not shared | Quiescence nodes are never registered in node_map ("No TT sharing", exploration_diag.cpp:3030) | S7 census at 22333 nodes: 2743 keys present more than once, up to 12 copies of one position; work duplicated, values not shared | 3 |
 | 5 | Leaves are heuristic, not proven | Refresh leaves take the quiescence value, partially expanded nodes a static stand-pat floor (refresh_graph_values) | Fine #70 stays at a heuristic +664 at 12000 iterations on main, never a mate score; see section 4 | 2 (needs design) |
 | 6 | Twofold repetition draw in search | search_repetition_limit = 2 (exploration_diag.cpp:160); the refresh scores a game-history repetition as a draw | Correct for a blocked ending but a graph value then depends on the path; the PV display loops into repetition. Not measured separately | 5 |
@@ -38,7 +38,7 @@
 | 9 | Node map eviction | enforce_node_map_cap (exploration_diag.cpp:983) erases one entry in 8 only when the map is full | Not triggered in the measured runs | 8 |
 | 10 | Stalemate scored as a quiescence path draw | Stalemate handled as a path draw (around exploration_diag.cpp:3109), which marks nodes as path-dependent | Not measured | 4 |
 | 11 | Quiescence node counter not DAG-guarded | The quiescence _nodes update is not guarded for shared nodes | Accounting only. Not measured | 9 |
-| 12 | Top-5 bonus tie order | Tied scores take the bonus in hash order (OPTI_TIE_RANK, exploration_diag.cpp:3408) | OPTI_TIE_RANK=1: S7 9000 -> 6500, S6 7000 -> 8000; puzzles 4068, chi2 0.12 | 4 |
+| 12 | Top-5 bonus tie order | Tied scores take the bonus in hash order (OPTI_TIE_RANK, exploration_diag.cpp:3408) | OPTI_TIE_RANK=1, strict ladder: S7 13500 -> 6500 (best other +197, just below the limit), S6 7000 -> 8500; puzzles 4068, chi2 0.12 | 4 |
 | 13 | Edge count gap on re-expansion | Possible missed edge count when explore_new_move re-expands an existing child | Unverified | Verify first |
 
 ## 4. Why Fine #70 is not solved in a few milliseconds
@@ -49,7 +49,7 @@ In practice the DAG is a UCT search with heuristic leaves. A node receives a pro
 
 Coverage is also limited. Main at 8000 iterations has 2720 node_map entries. A census of all nodes at 12000 iterations, quiescence nodes included, found 18204 distinct keys; node_map never holds quiescence nodes, so the two counts measure different sets. The search spends visits on many positions repeatedly.
 
-The cost is about 20-30 microseconds per iteration (profile of a pawn ending: quiescence 42 %, refresh 20 %, selection 19 %). 9000 iterations on S7 take about 220-250 ms on main; count+e256 about 130 ms.
+The cost is about 20-30 microseconds per iteration (profile of a pawn ending: quiescence 42 %, refresh 20 %, selection 19 %). 9000 iterations on S7 take about 220-250 ms on main. Under the strict criterion main finds S7 at 13500 iterations in 665 ms, count+e256 at 6000 in 121 ms (section 5.3).
 
 Three defects compound this. Visit import (defect 1) starves the lines that reach a shared node from a second path. Refresh cadence (defect 2) delays the propagation of the values that do exist. Duplicated quiescence nodes (defect 4) waste work.
 
@@ -63,7 +63,8 @@ Measured with `OPTI_SOLVE_DIAG=1 OPTI_SOLVE_TRACE=2 OPTI_SEED=42 opti_chess_cli 
 |---|---|---|---|
 | First expanded node where Black has one pawn less | between 1001 and 1500, depth 9 | between 501 and 1000, depth 9 | |
 | Root value before the switch | +57 to +218 | +47 to +166 | +130 up to depth 20 |
-| Kb1 first in front, held to the end of the run | 9000 (value +622) | 5500 (+279), run to 8000 | depth 21, 12 ms cumulative |
+| Kb1 first in front, held to the end of the run (most explored move only; not "found" under the strict criterion) | 9000 (value +622, Kb2/Ka2 at +204) | 5500 (+279), run to 8000 | depth 21, 12 ms cumulative |
+| Kb1 found, strict criterion (Kb1 >= +400, others < +200), separate run to 100000 | 13500 (+868, best other +49), 665 ms, max expanded depth 40 | 6000 (+440, best other 0), 121 ms, max expanded depth 22 | |
 | Max expanded depth at the switch | 28 (already 28 at 7500) | 20 (already 20 at 5000) | 21 |
 | Expanded nodes at the switch | 3915 | 1512 | 78670 nodes searched, depths 1-21 summed |
 | Root visits just before the switch (b2 / a2 / b1) | 3819 / 2419 / 2262 | 2334 / 1358 / 1308 | |
@@ -73,7 +74,7 @@ What holds the selection back:
 - The three root moves transpose into the same subgraph (at the switch each root child has 4 to 7 parents, 1 to 3 at 500 iterations). Their values are identical to the unit for thousands of iterations (main: 204 / 204 / 204 from 6000 to 8500; count+e256: 47 / 47 / 47 at 5000). The softmax then gives no preference; the top-5 bonus goes in hash order (defect 12) and Kb1 gets the fewest root visits on main.
 - No prior helps before a pawn is won: the passed-pawn prior (is_passed_push, exploration_diag.cpp:3296-3315) cannot fire while all pawns are blocked; it can only fire in subtrees where a pawn is already won. Before that, only values and visit counts drive the selection.
 - Visit import (defect 1) keeps the shared children looking explored: count+e256, which removes it and refreshes 4x more often, reaches the switch with 1512 expanded nodes instead of 3915.
-- In node count the MCTS is not behind: 9000 iterations (main) or 5500 (count+e256) against 78670 alpha-beta nodes up to depth 21. The gap is the cost per node: absolve searches about 6.5 M nodes/s, the MCTS about 40000 iterations/s (from the 220-250 ms for 9000 iterations of section 4; quiescence and refresh in every iteration).
+- In node count the MCTS is not behind: 13500 iterations (main) or 6000 (count+e256) to find Kb1 under the strict criterion, against 78670 alpha-beta nodes up to depth 21. The gap is the cost per node: absolve searches about 6.5 M nodes/s, the MCTS about 40000 iterations/s (from the 220-250 ms for 9000 iterations of section 4; quiescence and refresh in every iteration).
 
 What would give milliseconds: a dedicated graph solve for blocked pawn endings (enumerate king positions, retrograde analysis), or proof-number style leaves. That is a design change, not a fix.
 
@@ -115,25 +116,26 @@ At similar node totals (about 32-34 M) main, tree, count+e256 and tie are within
 
 ### 5.3 Fine #70 ladder
 
-Cells give the iterations until the move is solved and held to 100000; "no (move)" = not solved, final move; "mate" = proven mate score.
+Strict criterion (section 2), re-measured on 2026-12-24 with `opti_chess_cli solve 100000 <winners> 400 <fen>`, OPTI_SEED=42, 500-iteration chunks. Each cell: iterations at which the step is found and stays found to 100000 / ms to reach it / value of the played winning move / best value among the non-winning moves / max expanded depth at that point. S3: White's minimum value over Black's moves (Black has no non-winning move). "not found (move value)" = the criterion never holds to the end; final most explored move and its value. The ms come from runs without diag; the depth from a separate OPTI_SOLVE_DIAG=1 run stopped at N. Values like 97100000 at the end are proven mate scores.
 
 | Config | S1 | S2 | S3 | S4 | S5 | S6 | S7 |
 |---|---|---|---|---|---|---|---|
-| main | 500 | 1000 | 5000 | 18000 | 5500 | 7000 | 9000 |
-| tree | 500 | 1500 | 500 | no (e3e2) | 98500 | no | no (a1a2) |
-| count | 500 mate | 1500 mate | 500 mate | 48500 | 500 mate | 5500 | 5500 |
-| select | 500 mate | 1000 mate | 500 | 90000 | 5000 | 4500 | 25000 |
-| both | 500 mate | 1000 mate | 500 mate | 52000 | 5000 | 4500 | 22500 |
-| e256 | 500 | 1000 | 5000 | 11500 | 5500 | 5500 | 10500 |
-| e4096 | same as main (only the final refresh fires) | | | | | | |
-| tie | 500 mate | 1000 | 500 mate | 17000 | 5500 | 8000 | 6500 |
-| count+e256 | 500 mate | 1000 mate | 500 mate | 14000 mate | 1000 mate | 5000 | 5500 |
+| main | 500 / 6 / +439 / +98 / 13 | 1000 / 10 / +414 / +126 / 11 | 6000 / 107 / +520 / - / 16 | 6500 / 119 / +419 / +191 / 19 | 7000 / 118 / +477 / +42 / 25 | 7000 / 151 / +440 / +54 / 18 | 13500 / 665 / +868 / +49 / 40 |
+| tree | 76500 / 630 / +437 / +110 / 23 | 88500 / 723 / +475 / +129 / 23 | 47500 / 302 / +437 / - / 15 | not found (e3e2 +136) | not found (d3e3 +169) | not found (d2c1 +190) | not found (a1a2 +186) |
+| count | 500 / 9 / +412 / +98 / 13 | 1500 / 22 / +448 / +135 / 13 | 3500 / 39 / +420 / - / 15 | 6000 / 82 / +412 / +182 / 17 | 6500 / 131 / +401 / +101 / 19 | 7000 / 131 / +454 / 0 / 19 | 5500 / 89 / +401 / 0 / 21 |
+| select | 500 / 4 / +439 / +98 / 13 | 1500 / 17 / +508 / +147 / 15 | 5500 / 92 / +420 / - / 15 | 13000 / 592 / +461 / 0 / 33 | 6500 / 179 / +422 / +93 / 19 | 7000 / 174 / +410 / 0 / 19 | 25000 / 3371 / +789 / 0 / 46 |
+| both | 2000 / 29 / +436 / +119 / 16 | 1500 / 18 / +508 / +147 / 15 | 5500 / 79 / +420 / - / 15 | 13000 / 782 / +566 / 0 / 36 | 6500 / 187 / +422 / +93 / 19 | 7000 / 162 / +410 / 0 / 19 | 22500 / 1781 / +909 / 0 / 40 |
+| e256 | 500 / 4 / +435 / +98 / 13 | 1000 / 9 / +403 / +129 / 11 | 6500 / 114 / +494 / - / 16 | 6000 / 349 / +474 / +39 / 16 | 6000 / 115 / +446 / +64 / 21 | 7000 / 128 / +526 / +126 / 21 | not found (a1b1 +1355, Kb2/Ka2 +206 at the end; Kb1 >= +551 from 10500) |
+| tie | 500 / 6 / +435 / +98 / 13 | 2000 / 23 / +570 / +130 / 15 | 8000 / 123 / +469 / - / 17 | 6500 / 79 / +539 / +121 / 19 | 6500 / 89 / +551 / +66 / 21 | 8500 / 171 / +622 / 0 / 21 | 6500 / 135 / +438 / +197 / 23 |
+| count+e256 | 500 / 6 / +435 / +98 / 13 | 1500 / 18 / +483 / +117 / 15 | 3500 / 39 / +489 / - / 14 | 5500 / 117 / +434 / +159 / 18 | 6000 / 101 / +444 / 0 / 19 | 5500 / 78 / +424 / +119 / 17 | 6000 / 121 / +440 / 0 / 22 |
 
-gtest Endgame.Fine70ExactDagSolvesLadder: main green; both (edge-visit fix) red at its S1 (ladder S4); e256 alone: green, same gtest solved_at as main at gtest steps S1-S4 = ladder S4-S7 (18000, 1000, 7000, 9000; the gtest S2 value differs from the CLI ladder S5 value because the gtest runs its own parameters); count+e256: red, ladder S4 plays e3d3 after 20000 iterations (S5 500, S6 5500, S7 5500). The gtest calls grogros_zero in 500-iteration chunks with its own parameters and picks the most explored child, while the ladder uses the solve CLI: count+e256 proves S4 at 14000 in the CLI but not within the gtest budget. Any candidate that keeps the count half must therefore pass this test before a merge; the test is not to be changed.
+Main S7: Kb1 is the most explored move from about 9000 iterations (the former "solved at 9000"), but Kb2 and Ka2 stay at +204 until about 13000, so under the strict rule it is found at 13500 only. For reference absolve (alpha-beta + TT) finds Kb1 at depth 21 in 12 ms (78670 nodes). The previous ladder table (criterion "right move held", 2026-12-22/23) is superseded by this one; numbers quoted from it elsewhere (docs/BENCHMARKS.md, docs/fond-1911.md, docs/DAG_EXACT_VERIFICATION.md, docs/tests-determinism-1911.md, docs/AB-1711.md, opti_chess/BUGFIXES.md) used the older criterion and are historical.
+
+gtests under the strict criterion (helper fine70_found, opti_chess/tests/unit_test.cpp): Endgame.Fine70LadderEasySteps and Endgame.Fine70ExactDagSolvesLadder green on main (gtest solved_at at ladder S4-S7: 6500, 7000, 7000, 13500; S7 a1b1 +1259, best other +118 at 40000) and green with count+e256 (6000, 6500, 7000, 5500; S4 plays e3d3, a Stockfish winning move, +684 against +182). Under the former test (expected moves e3f2/e3f3 only) count+e256 was red at S4 for playing e3d3. Puzzle.OFFvsDAG_Endgame (manual DAG vs tree bench, 5000/50000/250000 iterations): tree 6/18 (S1, S2 only; S4-S7 fail at every budget, best value +185), DAG 13/18, 6/6 at 250000 (S7 Kb1 +1093 against +139).
 
 ## 6. Proposed correction order
 
-1. Count half of the edge-visit fix together with a shorter refresh period (count+e256): best ladder, puzzles unchanged at NODES-500. Not mergeable yet: it turns Endgame.Fine70ExactDagSolvesLadder red at ladder S4 (section 5.3), so the S4 slowdown of the count half (48500 alone) must be understood first. Still to measure: TIME cost on an idle machine (the refresh is 20 % of a pawn-ending profile and runs 4x more often) and a DAG vs tree match.
+1. Count half of the edge-visit fix together with a shorter refresh period (count+e256): best strict ladder (every step within 6000 iterations, S7 in 121 ms against 665 ms on main), puzzles unchanged at NODES-500, Fine #70 gtests green under the strict criterion. Still to measure: TIME cost on an idle machine (the refresh is 20 % of a pawn-ending profile and runs 4x more often) and a DAG vs tree match.
 2. Drop the selection half (edge-only selection).
 3. Tie rank (OPTI_TIE_RANK) as a cheap follow-up, separately measured.
 4. Stalemate scoring and quiescence node sharing (defects 10, 4).
