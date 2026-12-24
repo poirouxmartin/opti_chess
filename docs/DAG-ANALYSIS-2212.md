@@ -7,6 +7,7 @@
 - TIME-100: not conclusive. The machine was shared with a local LLM server; two runs of main gave 3940 and 4000 (chi2 20.7 between them) and the score follows the node total of each run, not the configuration (section 5.2).
 - Fine #70 ladder, strict criterion of 2026-12-24 (section 2): main finds Kb1 at 13500 iterations (665 ms), +868 against +49 for the best other move; before that, from about 9000, Kb1 was already first but Kb2 and Ka2 sat at +204, which does not count. Dropping the visit import together with a 4x more frequent exact refresh (count+e256) finds every step S1-S7 within 6000 iterations (S7: 6000, 121 ms, +440 against 0). The selection half of the edge-visit fix hurts S4 and S7. Tree mode fails S4-S7 at 100000 iterations.
 - Why Fine #70 is not solved in milliseconds: section 4.
+- Decision of 2026-12-24: count+e256 is adopted as the default DAG search (section 8). Elsewhere in this document "main" means the engine before that change.
 
 ## 2. Method
 
@@ -135,8 +136,8 @@ gtests under the strict criterion (helper fine70_found, opti_chess/tests/unit_te
 
 ## 6. Proposed correction order
 
-1. Count half of the edge-visit fix together with a shorter refresh period (count+e256): best strict ladder (every step within 6000 iterations, S7 in 121 ms against 665 ms on main), puzzles unchanged at NODES-500, Fine #70 gtests green under the strict criterion. Still to measure: TIME cost on an idle machine (the refresh is 20 % of a pawn-ending profile and runs 4x more often) and a DAG vs tree match.
-2. Drop the selection half (edge-only selection).
+1. DONE 2026-12-24 (section 8). Count half of the edge-visit fix together with a shorter refresh period (count+e256): best strict ladder (every step within 6000 iterations, S7 in 121 ms against 665 ms on main), puzzles unchanged at NODES-500, Fine #70 gtests green under the strict criterion. A DAG vs tree match is still to be run.
+2. DONE 2026-12-24: selection half (edge-only selection) dropped.
 3. Tie rank (OPTI_TIE_RANK) as a cheap follow-up, separately measured.
 4. Stalemate scoring and quiescence node sharing (defects 10, 4).
 5. Design work for proven leaves in blocked endings (defect 5), the real path to a millisecond Fine #70.
@@ -144,6 +145,16 @@ gtests under the strict criterion (helper fine70_found, opti_chess/tests/unit_te
 
 ## 7. Not measured
 
-- Elo in games for any candidate.
+- Elo in games for the candidates other than count+e256.
 - Defects 6-11 and 13 individually.
 - TIME runs on an idle machine.
+
+## 8. Adopted change (2026-12-24)
+
+- A parent counts one visit when it links an existing shared child (Node::explore_new_move). The refresh period is `max(256, reach/32)` instead of `max(1024, reach/32)` (dag_refresh_period, used by grogros_zero and by the GUI worker, which had its own copy of the old value). It equals the measured fixed 256 up to 8192 reachable nodes and caps the cost above.
+- The switches OPTI_DAGX_EDGE_COUNT and OPTI_DAGX_EDGE_SELECT are removed; commit 1fb6503 is the last one with them. Tree mode, the UCI default, is unchanged.
+- Ladder: every step gives the iterations and values of the count+e256 row of section 5.3 (S7 found at 6000, +440 against 0).
+- Puzzles NODES-500 seed 42: 4067/5000, as count+e256 in section 5.1.
+- Time for the same number of iterations, new/old, median of 4 interleaved runs, after 2000 and 10000 iterations: middlegame 1.06 and 1.10, Kiwipete 1.03 and 1.09, rook ending 1.01 and 1.31, Fine #70 1.09 and 0.90.
+- Match new vs old, both in DAG mode (OPTI_DAG=1), 2+0.02, 400 games: +166 =67 -167, 49.9 %, -1 Elo (95 % CI -32 to +30). No measurable gain or loss in games.
+- Known limit: the first refresh of each call comes after 256 iterations whatever the graph size, so callers that re-enter a large tree in chunks of 256 iterations or more pay one extra refresh per chunk (`solve`).

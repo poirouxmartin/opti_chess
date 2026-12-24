@@ -321,11 +321,12 @@ TEST(Uci, DagFinalRefreshCanBeDeferred) {
     p.category = PuzzleCategory::TACTIC;
     const bool prev = g_runner_use_dag;
     g_runner_use_dag = true;
+    // 200 nodes: below the 256-iteration refresh period, so only the final refresh can fire
     const long long before = g_dag_refresh_count;
-    PuzzleRunner::run(p, BudgetMode::NODES, 300.0);
+    PuzzleRunner::run(p, BudgetMode::NODES, 200.0);
     const long long with_final = g_dag_refresh_count - before;
     g_dag_skip_final_refresh = true;
-    PuzzleRunner::run(p, BudgetMode::NODES, 300.0);
+    PuzzleRunner::run(p, BudgetMode::NODES, 200.0);
     g_dag_skip_final_refresh = false;
     const long long deferred = g_dag_refresh_count - before - with_final;
     g_runner_use_dag = prev;

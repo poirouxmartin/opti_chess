@@ -1820,7 +1820,7 @@ void GUI::compute_worker() {
 			// DAG: refresh the whole graph at the end of a batch only when due (the cadence
 			// grogros_zero uses inside one call), not after every batch of 100 iterations
 			dag_since_refresh += worker_batch;
-			const bool dag_refresh_due = dag_since_refresh >= max(1024LL, (long long)g_dag_last_reach / 32);
+			const bool dag_refresh_due = dag_since_refresh >= dag_refresh_period(g_dag_last_reach);
 			g_dag_skip_final_refresh = !dag_refresh_due;
 			_root_exploration_node->grogros_zero(&monte_board_buffer, _grogros_eval, _alpha, _beta, _gamma, worker_batch, _quiescence_depth);
 			g_dag_skip_final_refresh = false;

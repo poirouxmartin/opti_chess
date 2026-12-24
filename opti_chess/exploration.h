@@ -522,6 +522,9 @@ extern bool g_tt_node_dag;
 // Periodic exact game-value refresh of the DAG (refresh_graph_values in
 // exploration_diag.cpp). Every g_dag_exact_every iterations, 0 = adaptive.
 extern int g_dag_exact_every;
+// Iterations until the next exact refresh, given the nodes reached by the last one (0 = none
+// yet). Shared by grogros_zero and the GUI worker, which refreshes between its batches.
+int dag_refresh_period(long long last_reach);
 // Number of refresh_graph_values calls on this thread (cost diagnostics and tests)
 extern thread_local long long g_dag_refresh_count;
 // Reachable graph size seen by the last refresh on this thread

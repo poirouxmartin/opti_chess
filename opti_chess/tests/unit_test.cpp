@@ -7151,8 +7151,9 @@ TEST(Endgame, Fine70LadderEasySteps) {
 TEST(Endgame, Fine70ExactDagSolvesLadder) {
 	// Without the exact graph refresh the position-keyed DAG keeps ghost (self-supporting cycle) values and
 	// plays a1b2 even at 300000 iterations; with the exact graph refresh (DAG mode) Kb1 is found under the
-	// fine70_found criterion at 13500 (CLI solve, 2026-12-24: S4 6500, S5 7000, S6 7000, stable to 100000;
-	// docs/DAG-ANALYSIS-2212.md section 5.3).
+	// fine70_found criterion at 6000 (CLI solve, 2026-12-24: S4 5500, S5 6000, S6 5500, stable to 100000;
+	// docs/DAG-ANALYSIS-2212.md section 5.3). It took 13500 while a linked shared node brought all its
+	// visits to its new parent and the refresh ran every 1024 iterations: hence the 10000 bound below.
 	static Evaluator evaluator;
 	if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
 	if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
@@ -7201,8 +7202,65 @@ TEST(Endgame, Fine70ExactDagSolvesLadder) {
 		cout << "  " << st.fen << " best " << played << " value " << win_v << " best other " << other_v
 		     << " solved_at " << solved_at << endl;
 		EXPECT_TRUE(found) << st.fen << " played " << played << " value " << win_v << " best other " << other_v;
+		EXPECT_LE(solved_at, 10000) << st.fen;
 		recycle_detached_node(&root);
 	}
+	monte_node_buffer.reset();
+	monte_board_buffer.reset();
+	node_map.clear();
+}
+
+TEST(Search, DagRefreshPeriodFollowsTheGraphSize) {
+	const int prev = g_dag_exact_every;
+	g_dag_exact_every = 0;
+	EXPECT_EQ(dag_refresh_period(0), 256);
+	EXPECT_EQ(dag_refresh_period(8192), 256);
+	EXPECT_EQ(dag_refresh_period(320000), 10000);
+	g_dag_exact_every = 700;
+	EXPECT_EQ(dag_refresh_period(320000), 700);
+	g_dag_exact_every = prev;
+}
+
+// In the DAG a node counts the descents made through it: linking a child already visited through
+// another parent is one visit, not all the visits of that child.
+TEST(Search, DagParentDoesNotImportSharedVisits) {
+	static Evaluator evaluator;
+	if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
+	if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
+	struct Restore {
+		bool dag;
+		Restore() : dag(g_tt_node_dag) {}
+		~Restore() { g_tt_node_dag = dag; }
+	} restore;
+	g_tt_node_dag = true;
+	monte_node_buffer.reset();
+	monte_board_buffer.reset();
+	node_map.clear();
+	transposition_table.clear();
+	Board b;
+	b.from_fen("8/2k5/3p4/p2P1p2/P2P1P2/4K3/8/8 w - - 14 8"); // Fine #70 ladder step S4: many transpositions
+	Node root(&b);
+	root.grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 4000, 10, nullptr, nullptr, 0);
+
+	set<const Node*> seen{ &root };
+	vector<const Node*> todo{ &root };
+	int inflated = 0, shared_links = 0;
+	while (!todo.empty()) {
+		const Node* n = todo.back();
+		todo.pop_back();
+		long long edge_visits = 0;
+		for (auto const& [m, link] : n->_children) {
+			edge_visits += link._chosen_iterations;
+			if (link._node == nullptr) continue;
+			if (seen.insert(link._node).second) todo.push_back(link._node);
+			if (link._node->_iterations > link._chosen_iterations + 1) shared_links++; // visited through another parent too
+		}
+		// + 1: the visit that created the node
+		if (!n->_children.empty() && n->_iterations > edge_visits + 1) inflated++;
+	}
+	EXPECT_GT(shared_links, 100); // the position does link children with foreign visits
+	EXPECT_EQ(inflated, 0) << "of " << seen.size() << " nodes";
+	recycle_detached_node(&root);
 	monte_node_buffer.reset();
 	monte_board_buffer.reset();
 	node_map.clear();

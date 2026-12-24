@@ -341,7 +341,7 @@ position_is_draw_by_repetition(path, board) {
 
 The refresh also recomputes `_wdl` and `_avg_score` from the new value (mate values: uncertainty 0, winnable from the sign). Parent-ref value propagation (`add_parent_ref`, `propagate_value_change`) and the `OPTI_DAG_PROPAGATE`/`_STORE_LOCAL`/`_LAYERED` variants were removed (2026-10-22).
 
-**Schedule.** Called from the outermost `grogros_zero` frame every `max(1024, reachable/32)` iterations (`OPTI_DAG_EXACT_EVERY=<n>` overrides), and at the end of each call. Normal backups run in between. Disabled under the shared (parallel) tree.
+**Schedule.** Called from the outermost `grogros_zero` frame every `max(256, reachable/32)` iterations (`dag_refresh_period`, also used by the GUI worker) (`OPTI_DAG_EXACT_EVERY=<n>` overrides), and at the end of each call. Normal backups run in between. Disabled under the shared (parallel) tree.
 
 **Clock in the key.** `dag_key()` mixes the halfmove clock into the key when `_half_moves_count >= 70` (`DAG_CLOCK_SPLIT`), so positions near the 50-move rule are not shared across clocks. Below 70, a shared node keeps the clock of the path that created it. Residual: a quiet subtree deeper than about 30 plies could see the wrong 50-move draw.
 
