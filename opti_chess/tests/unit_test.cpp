@@ -7092,14 +7092,19 @@ static bool fine70_found(Node& root, const Board& b, const vector<string>& winne
 	played = move_to_uci(b, root.get_most_explored_child_move());
 	win_v = INT_MIN;
 	other_v = INT_MIN;
+	// An unexpanded root move is unchecked: every legal move must have a node.
+	Board legal(b, true);
+	legal.get_moves();
+	int expanded = 0;
 	for (auto const& [m, link] : root._children) {
 		if (link._node == nullptr) continue;
+		++expanded;
 		const string mv = move_to_uci(b, m);
 		const int v = link._node->_deep_evaluation._value * b.get_color();
 		if (mv == played) win_v = v;
 		else if (!is_winner(mv)) other_v = max(other_v, v);
 	}
-	return is_winner(played) && win_v >= 400 && other_v < 200;
+	return expanded == legal._got_moves && is_winner(played) && win_v >= 400 && other_v < 200;
 }
 
 // Fine #70 (Lasker-Reichhelm) worked backwards from the end of the winning line
@@ -7145,8 +7150,9 @@ TEST(Endgame, Fine70LadderEasySteps) {
 
 TEST(Endgame, Fine70ExactDagSolvesLadder) {
 	// Without the exact graph refresh the position-keyed DAG keeps ghost (self-supporting cycle) values and
-	// plays a1b2 even at 300000 iterations; with the exact graph refresh (DAG mode) Kb1 is found at 9500
-	// (CLI solve, 2026-10-20: S4 9500, S5 11000, S6 6000 iterations, all stable to 100000).
+	// plays a1b2 even at 300000 iterations; with the exact graph refresh (DAG mode) Kb1 is found under the
+	// fine70_found criterion at 13500 (CLI solve, 2026-12-24: S4 6500, S5 7000, S6 7000, stable to 100000;
+	// docs/DAG-ANALYSIS-2212.md section 5.3).
 	static Evaluator evaluator;
 	if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
 	if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
@@ -7354,7 +7360,7 @@ TEST(Search, ResetPoolsMakeSearchHistoryIndependent) {
 					if (use_dag && bi == n_budgets - 1) dag_passes_max_budget++;
 				}
 				EXPECT_FALSE(use_dag && bi == n_budgets - 1 && !pass)
-					<< pos.name << ": DAG played " << root_board->move_label(chosen) << " at " << iters_to_do << " iterations";
+					<< pos.name << ": DAG played " << root_board->move_label(chosen) << " at " << iters_to_do << " iterations, value " << win_v << ", best other " << other_v;
 
 				cout << "  " << (use_dag ? "DAG" : "OFF")
 				     << " " << budget << "s"
