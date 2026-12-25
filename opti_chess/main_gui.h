@@ -153,16 +153,10 @@ inline int main_ui() {
 		// T - Tests
 		if (!ctrl_down() && IsKeyPressed(KEY_T)) {
 
-			//main_GUI._board->get_pins(main_GUI._board->_player).print();
 			//main_GUI._board->get_moves_fast();
 			//main_GUI._board->update_kings_pos();
 			//Pos king_pos = main_GUI._board->_player ? main_GUI._board->_white_king_pos : main_GUI._board->_black_king_pos;
 			//bool player = main_GUI._board->_player;
-			//CastlingRights castling_rights = main_GUI._board->_castling_rights;
-			//
-			//uint16_t controls_around_king = main_GUI._board->get_controls_around_king(king_pos, player, player ? castling_rights.k_w : castling_rights.k_b, player ? castling_rights.q_w : castling_rights.q_b);
-			//print_controls(controls_around_king);
-
 			// Test position for middlegame thinking: r1bq1b1r/pp4pp/2p1k3/3np3/1nBP4/2N2Q2/PPP2PPP/R1B2RK1 b - - 0 10
 
 			// Benchmark of the evaluation function

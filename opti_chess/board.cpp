@@ -1399,7 +1399,7 @@ void Board::assign_move_flags(Move* move, const CheckTargets* targets) {
 void Board::reset_bitboards() {
 	// ALL 13 boards including b_king(12): the old bound skipped it, letting
 	// stale/uninitialized bits survive every reset - they could then false-
-	// match in piece-identification scans (get_controls_around_king etc).
+	// match in piece-identification scans (get_attacked_squares etc).
 	for (int i = 0; i < 13; i++)
 		_bitboards[i] = 0ULL;
 	for (int i = 0; i < 3; i++)
