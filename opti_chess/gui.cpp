@@ -1483,7 +1483,7 @@ void GUI::grogros_analysis(int iterations) {
 
 // Runs a puzzle headlessly with the GUI's parameters, prints live results to cout
 // Uses the GUI's own root node and buffers (same code path as normal analysis)
-void GUI::run_puzzle_headless(double time_s) {
+void GUI::run_puzzle_headless(double time_s, const std::function<bool()>& next_frame) {
 	if (!_board || !_root_exploration_node) {
 		cout << "[puzzle] no board loaded" << endl;
 		return;
@@ -1531,9 +1531,12 @@ void GUI::run_puzzle_headless(double time_s) {
 	// Stop the worker FIRST: reset() underneath a live search is use-after-free.
 	stop_compute(__FUNCTION__);
 	_position_epoch++; // real tree mutation: worker drops hint maps on next wake
-	std::lock_guard<std::mutex> tree_lk(_tree_mutex);
-	init_buffers();
-	reset_search_keep_board();
+	{
+		// Released before the wait below: the worker takes this mutex to search
+		std::lock_guard<std::mutex> tree_lk(_tree_mutex);
+		init_buffers();
+		reset_search_keep_board();
+	}
 	g_buffers_full_logged = false;
 
 	// Pause continuous analysis so next frame doesn't overwrite results
@@ -1549,6 +1552,10 @@ void GUI::run_puzzle_headless(double time_s) {
 
 	// Render loop: window stays responsive while the worker runs
 	while (!_compute_done.load(std::memory_order_acquire)) {
+		if (next_frame) {
+			if (!next_frame()) break;
+			continue;
+		}
 		if (WindowShouldClose()) break;
 		BeginDrawing();
 		draw();
