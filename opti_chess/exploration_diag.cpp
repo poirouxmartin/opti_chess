@@ -218,8 +218,11 @@ inline int tt_writeback_depth(int nodes) {
 // trustworthy TT value must not be filtered by static uncertainty), reset
 // _winnable_* by sign on mate (avoids scaling a huge mate score; outside mate
 // _winnable_* are kept, being a property of the position), then re-derive
-// _wdl / _avg_score from _value.
-inline void tt_fixup_derived(Evaluation& e) {
+// _wdl / _avg_score from _value. tt_uncertainty is the real uncertainty of the
+// value, kept for Evaluation::shown(): without it the user saw an ordinary value
+// as a certain result (-4 cp with WDL 0/995/4).
+inline void tt_fixup_derived(Evaluation& e, uint8_t tt_uncertainty) {
+	e._tt_uncertainty = tt_uncertainty;
 	e._uncertainty = 0.0f;
 	if (10 * abs(e._value) > mate_value) {
 		e._winnable_white = e._value > 0 ? 1.0f : 0.0f;
@@ -472,7 +475,7 @@ void init_tt_leaf_child(Node* child, Board* board, Evaluator* eval, Network* net
 		child->_deep_evaluation = child->_static_evaluation;
 		child->_deep_evaluation._value = white_relative_value;
 		child->_deep_evaluation._evaluated = true;
-		tt_fixup_derived(child->_deep_evaluation);
+		tt_fixup_derived(child->_deep_evaluation, child->_deep_evaluation.uncertainty_byte());
 	}
 
 	child->_nodes = 1;
@@ -1313,6 +1316,7 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 			&& tt_entry->_depth >= QDEPTH_BAND + MIN_REUSE_LOG2) {
 			const int tt_eval = tt_denormalize_mate(tt_entry->_eval, child->_board->_moves_count); // #3
 			init_tt_leaf_child(child, child->_board, eval, network, tt_eval * child->_board->get_color());
+			child->_deep_evaluation._tt_uncertainty = tt_entry->_uncertainty;
 		}
 	}
 
@@ -1874,7 +1878,7 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 	if (g_tt_main_search && !_is_terminal && !_q_path_tainted && _deep_evaluation._evaluated && !(store_local && path_dependent)) {
 		transposition_table.store(_board->_zobrist_key,
 			tt_normalize_mate(_deep_evaluation._value * _board->get_color(), _board->_moves_count), // #3
-			tt_writeback_depth(_nodes), TT_EXACT);
+			tt_writeback_depth(_nodes), TT_EXACT, _deep_evaluation.uncertainty_byte());
 	}
 	return local_move;
 }
@@ -2521,12 +2525,13 @@ string Node::get_exploration_variants(const double alpha, const double beta, boo
 				child_variants += '\n';
 
 				// Ligne 2 : Eval
-				const int confidence = 100 - static_cast<int>(100.0 * child->_deep_evaluation._uncertainty);
+				const Evaluation shown = child->_deep_evaluation.shown();
+				const int confidence = 100 - static_cast<int>(100.0 * shown._uncertainty);
 				snprintf(buf, sizeof(buf), "Eval: %s (%d%%) | %s | Score: %s\n",
-					_board->evaluation_to_string(child->_deep_evaluation._value).c_str(),
+					_board->evaluation_to_string(shown._value).c_str(),
 					confidence,
-					child->_deep_evaluation._wdl.to_string().c_str(),
-					score_string(child->_deep_evaluation._avg_score).c_str()
+					shown._wdl.to_string().c_str(),
+					score_string(shown._avg_score).c_str()
 				);
 				child_variants += buf;
 
@@ -2830,7 +2835,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 			// #1 v2 / #14: derived fields made consistent from the TT _value. The logic
 			// is factored into tt_fixup_derived (reused by the main search's TT leaf,
 			// #11 Plan A).
-			tt_fixup_derived(_deep_evaluation);
+			tt_fixup_derived(_deep_evaluation, tt_entry->_uncertainty);
 
 		transposition_table._stats._cutoffs++;
 		_time_spent += clock() - begin_monte_time;
@@ -2846,7 +2851,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 
 	// Emergency cutoff: depth - 4
 	if (depth <= -4) {
-		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_STANDPAT); // #4 static lower bound; #3 canonised mate
+		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_STANDPAT, _deep_evaluation.uncertainty_byte()); // #4 static lower bound; #3 canonised mate
 		_time_spent += clock() - begin_monte_time;
 		QCOUNT(emergency);
 		//cout << "emergency cutoff: " << _board->to_fen() << ", in_check: " << in_check << endl;
@@ -2855,7 +2860,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 
 	// Depth exhausted, return the stand pat
 	if (depth <= 0 && !in_check) {
-		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_STANDPAT); // #4 static lower bound; #3 canonised mate
+		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_STANDPAT, _deep_evaluation.uncertainty_byte()); // #4 static lower bound; #3 canonised mate
 		_time_spent += clock() - begin_monte_time;
 		QCOUNT(depth_out);
 		return stand_pat;
@@ -2881,7 +2886,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 
 	// No stand pat in check (B-15): the evasions decide the value
 	if (!in_check && stand_pat >= total_beta) {
-		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_BETA); // #5: store actual score, not beta
+		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_BETA, _deep_evaluation.uncertainty_byte()); // #5: store actual score, not beta
 		_time_spent += clock() - begin_monte_time;
 		QCOUNT(beta1);
 		//cout << "beta cutoff1: " << stand_pat << " >= " << beta << " + " << beta_margin << endl;
@@ -3190,7 +3195,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 			// returning, so the parent never reads a stale static value here.
 			_deep_evaluation = child->_deep_evaluation;
 			if (g_q_path_draws == q_path_draws_at_entry)
-				transposition_table.store(_board->_zobrist_key, tt_normalize_mate(score, _board->_moves_count), depth, TT_BETA); // #5: store actual score, not beta
+				transposition_table.store(_board->_zobrist_key, tt_normalize_mate(score, _board->_moves_count), depth, TT_BETA, _deep_evaluation.uncertainty_byte()); // #5: store actual score, not beta
 			_time_spent += clock() - begin_monte_time;
 			QCOUNT(beta2);
 			return beta;
@@ -3271,7 +3276,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 	// A value that depends on a path-local repetition draw below is not a value of
 	// the position: storing it would hand the draw to every transposition.
 	if (g_q_path_draws == q_path_draws_at_entry)
-		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(alpha, _board->_moves_count), depth, tt_flag); // #3 canonised mate
+		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(alpha, _board->_moves_count), depth, tt_flag, _deep_evaluation.uncertainty_byte()); // #3 canonised mate
 
 	// Computation time
 	_time_spent += clock() - begin_monte_time;

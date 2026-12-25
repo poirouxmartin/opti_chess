@@ -7759,6 +7759,77 @@ TEST(Search, AbortedLeafValueNotPublished) {
 	EXPECT_EQ(differ, 0) << "aborted expansions kept partial values as exact child values";
 }
 
+// Regression (Martin, 2026-12-25: "Nf3 went to 0 in WDL for no reason"): a quiescence value taken
+// from the transposition table was stamped with a zero uncertainty, so an ordinary position turned
+// into a certain result (WDL 0/995/4 for -4 cp) until the next visits replaced the value. Only a
+// mate is certain; any other value keeps the uncertainty it was stored with.
+TEST(Search, TranspositionCutoffKeepsUncertainty) {
+	static Evaluator evaluator;
+	const char* fens[] = {
+		// A capture beats the stand pat in each: the table then holds an exact value
+		"rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+		"rnbqkb1r/pppppppp/5n2/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2",
+		"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+	};
+	for (const char* fen : fens) {
+		probe_fresh_root(fen); // empty pools and table
+		Board first_board, second_board;
+		first_board.from_fen(fen);
+		second_board.from_fen(fen);
+		Node first(&first_board), second(&second_board);
+		first.quiescence(&monte_board_buffer, &evaluator, 10, 0.005, 5.0);
+		const auto cutoffs = transposition_table._stats._cutoffs;
+		second.quiescence(&monte_board_buffer, &evaluator, 10, 0.005, 5.0);
+		ASSERT_GT(transposition_table._stats._cutoffs, cutoffs) << "no table cutoff, nothing is tested: " << fen;
+		const Evaluation e = second._deep_evaluation.shown(), searched = first._deep_evaluation.shown();
+		EXPECT_EQ(e._value, searched._value) << fen;
+		EXPECT_GT(second._static_evaluation._uncertainty, 0.0f) << fen;
+		// Same uncertainty as the search that filled the table (stored in 1/255)
+		EXPECT_NEAR(e._uncertainty, searched._uncertainty, 0.003f) << fen;
+		if (e._winnable_white > 0.0f) EXPECT_GT(e._wdl.win_chance, 0.0f) << fen;
+		if (e._winnable_black > 0.0f) EXPECT_GT(e._wdl.lose_chance, 0.0f) << fen;
+	}
+	// A mate read from the table stays certain
+	const char* mate_fen = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1";
+	probe_fresh_root(mate_fen);
+	Board first_board, second_board;
+	first_board.from_fen(mate_fen);
+	second_board.from_fen(mate_fen);
+	Node first(&first_board), second(&second_board);
+	first.quiescence(&monte_board_buffer, &evaluator, 10, 0.005, 5.0);
+	second.quiescence(&monte_board_buffer, &evaluator, 10, 0.005, 5.0);
+	ASSERT_GT(10LL * second._deep_evaluation._value, (long long)mate_value);
+	EXPECT_FLOAT_EQ(second._deep_evaluation.shown()._uncertainty, 0.0f);
+	EXPECT_FLOAT_EQ(second._deep_evaluation.shown()._wdl.win_chance, 1.0f);
+}
+
+// Same defect as the user sees it: the GUI worker loop (batches of 100 iterations) from the start
+// position. No root move may become a certain result unless it is a mate or an exact draw.
+TEST(Search, RootMovesNeverTurnCertainWithoutReason) {
+	static Evaluator evaluator;
+	for (const bool dag : { true, false }) {
+		Node* root = probe_fresh_root("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+		g_tt_node_dag = dag;
+		int certain = 0;
+		string first_seen;
+		for (int it = 100; it <= 6000; it += 100) {
+			root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 100, 10);
+			for (auto const& [m, link] : root->_children) {
+				if (!link._node || link._node->_is_terminal) continue;
+				const Evaluation e = link._node->_deep_evaluation.shown();
+				const bool mate = 10LL * llabs((long long)e._value) > (long long)mate_value;
+				const bool draw_value = e._value == 0 && e._winnable_white == 0.0f && e._winnable_black == 0.0f;
+				if (!mate && !draw_value && e._uncertainty == 0.0f && ++certain == 1)
+					first_seen = root->_board->move_label(m) + " at " + to_string(it) + " iterations, value " + to_string(e._value) + ", " + e._wdl.to_string();
+			}
+		}
+		// The text of the GUI panel: no "(100%)" confidence either
+		EXPECT_EQ(root->get_exploration_variants(0.005, 5.0).find("(100%)"), string::npos) << "dag=" << dag;
+		EXPECT_EQ(certain, 0) << "dag=" << dag << ", first: " << first_seen;
+	}
+	g_tt_node_dag = false;
+}
+
 static double gui_move_recycle_ms(bool dag, int iterations, int* nodes_out) {
 	static Evaluator evaluator;
 	PoolSizing ps = compute_pool_sizing();

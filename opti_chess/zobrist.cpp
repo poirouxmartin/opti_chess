@@ -145,7 +145,7 @@ const ZobristEntry* TranspositionTable::probe(uint64_t key) {
 }
 
 
-void TranspositionTable::store(uint64_t key, int eval, int depth, TTFlag flag) {
+void TranspositionTable::store(uint64_t key, int eval, int depth, TTFlag flag, uint8_t uncertainty) {
 	// Audit A2: enforce the configured capacity (amortized eviction sweep,
 	// ~1/8 of the entries per trigger; deterministic stride).
 	if (_length > 0 && static_cast<int>(_hash_table.size()) >= _length) {
@@ -177,7 +177,7 @@ void TranspositionTable::store(uint64_t key, int eval, int depth, TTFlag flag) {
 		}
 	}
 	_stats._stores++;
-	_hash_table[key] = ZobristEntry(eval, depth, flag);
+	_hash_table[key] = ZobristEntry(eval, depth, flag, uncertainty);
 }
 
 void TranspositionTable::clear() {

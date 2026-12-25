@@ -524,6 +524,10 @@ struct Evaluation {
 	// Evaluated?
 	bool _evaluated = false;
 
+	// Uncertainty (1/255) that came with a value read from the transposition table. The search
+	// trusts such a value fully (_uncertainty = 0, BUGFIXES #14); shown() puts it back for display.
+	uint8_t _tt_uncertainty = 0;
+
 
 	// Copy of the evaluation
 	Evaluation& operator=(const Evaluation& other) {
@@ -535,6 +539,7 @@ struct Evaluation {
 		_wdl = other._wdl;
 		_avg_score = other._avg_score;
 		_evaluated = other._evaluated;
+		_tt_uncertainty = other._tt_uncertainty;
 
 		return *this;
 	}
@@ -569,7 +574,14 @@ struct Evaluation {
 		_wdl = WDL();
 		_avg_score = 0.0f;
 		_evaluated = false;
+		_tt_uncertainty = 0;
 	}
+
+	// Real uncertainty in 1/255, as stored in the transposition table
+	uint8_t uncertainty_byte() const;
+
+	// The evaluation to show to the user: real uncertainty, WDL and score derived from it
+	Evaluation shown() const;
 
 	// Returns the WDL of the position
 	void get_WDL(int winning_eval = 110, float beta = 0.75f);

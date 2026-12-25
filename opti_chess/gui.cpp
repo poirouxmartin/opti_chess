@@ -1601,12 +1601,12 @@ void GUI::update_snapshot(bool heavy) {
 		if (!s.best_eval_move.is_null_move()) {
 			const auto it = _root_exploration_node->_children.find(s.best_eval_move);
 			if (it != _root_exploration_node->_children.end() && it->second._node)
-				s.best_evaluation = it->second._node->_deep_evaluation;
+				s.best_evaluation = it->second._node->_deep_evaluation.shown();
 		}
 		s.iterations = _root_exploration_node->_iterations;
 		s.nodes = _root_exploration_node->_nodes;
 		s.time_spent = _root_exploration_node->_time_spent;
-		s.avg_score = _root_exploration_node->_deep_evaluation._avg_score;
+		s.avg_score = _root_exploration_node->_deep_evaluation.shown()._avg_score;
 		s.board_player = _root_exploration_node->_board->_player;
 		// Panel fields (bench-verdict parity + never walk the tree in draw()):
 		// most-explored deep eval, root static, variants PV, main depth, counts.
@@ -1638,7 +1638,7 @@ void GUI::update_snapshot(bool heavy) {
 		if (!s.best_move.is_null_move()) {
 			const auto itb = _root_exploration_node->_children.find(s.best_move);
 			if (itb != _root_exploration_node->_children.end() && itb->second._node)
-				s.best_move_evaluation = itb->second._node->_deep_evaluation;
+				s.best_move_evaluation = itb->second._node->_deep_evaluation.shown();
 		}
 		s.arrows.clear();
 		for (auto const& [move, child_link] : _root_exploration_node->_children) {
@@ -1651,7 +1651,7 @@ void GUI::update_snapshot(bool heavy) {
 				move == s.best_move,
 				move == s.best_eval_move,
 				child->_deep_evaluation._value,
-				child->_deep_evaluation._avg_score
+				child->_deep_evaluation.shown()._avg_score
 			});
 		}
 		// Buffer occupancy for the panel (bug #1 viz). O(1) reads of the
