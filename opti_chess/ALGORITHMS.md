@@ -333,9 +333,9 @@ position_is_draw_by_repetition(path, board) {
 - Nodes joined in neither pass: 0.
 - Cost O(E + S log S), E edges and S sources.
 
-**Write-back.** `refresh_graph_values` (`exploration_diag.cpp`) walks every node reachable from the root and writes these values back:
+**Write-back.** `refresh_graph_values` (`exploration_diag.cpp`) walks the search nodes reachable from the root and writes these values back:
 - terminal node: game-over value;
-- unexpanded leaf: its quiescence value;
+- node never expanded by the search (`_iterations <= 1`): its own quiescence value. The quiescence nodes below it are not walked: they belong to that node alone and do not change;
 - position of the game history before the root: draw (0);
 - partially expanded node: keeps its static evaluation as a stand-pat option.
 

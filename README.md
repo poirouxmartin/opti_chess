@@ -119,7 +119,7 @@ cmake --build --preset windows-release --target opti_chess_tests opti_chess_cli
 
 ### Configuration
 
-The engine has no configuration file and no UCI options. Search parameters, evaluation tuning, thread count and diagnostics are set with `OPTI_*` environment variables, set before the process starts. For example, `OPTI_SEED=42` fixes the Zobrist keys, `OPTI_THREADS=12` sets the number of search threads, `OPTI_NO_DAG=1` selects the tree search in `search` and `solve`. Every variable, with the file that reads it, its default and its effect, is listed in [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md).
+The engine has no configuration file and no UCI options. Search parameters, evaluation tuning, thread count and diagnostics are set with `OPTI_*` environment variables, set before the process starts. For example, `OPTI_SEED=42` fixes the Zobrist keys, `OPTI_THREADS=12` sets the number of search threads, `OPTI_NO_DAG=1` selects the tree search everywhere except in the GUI. Every variable, with the file that reads it, its default and its effect, is listed in [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md).
 
 ---
 
@@ -236,7 +236,7 @@ quit
 
 The replies include `uciok`, `readyok`, `info nodes <n> time <ms> score cp <x>` and `bestmove <move>`.
 
-Search mode: the search used by UCI `go`, `bench` and the puzzle tests (`PuzzleRunner::run` in `puzzle.cpp`) always runs in DAG mode (`g_tt_node_dag` is forced on for the call), and `OPTI_NO_DAG` has no effect there. The GUI also starts in DAG mode (`O` toggles it). Only `search` and `solve` honour `OPTI_NO_DAG=1`, which gives the pure tree search. In DAG mode the stored values are refreshed with the exact value of the cyclic game graph, where a repetition cycle is a draw (`OPTI_DAG_EXACT_EVERY=<n>` sets the refresh interval in iterations; the refresh is skipped under the shared tree). On Fine #70 it finds the only winning move, 1.Kb1, in about 1 s. See [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+Search mode: the search used by UCI `go`, `bench` and the puzzle tests (`PuzzleRunner::run` in `puzzle.cpp`) runs in DAG mode by default (`g_tt_node_dag` is set for the call). `search` and `solve` do too. `OPTI_NO_DAG=1` gives the pure tree search in all of them. The GUI also starts in DAG mode (`O` toggles it, `OPTI_NO_DAG` is not read). In DAG mode the stored values are refreshed with the exact value of the cyclic game graph, where a repetition cycle is a draw (`OPTI_DAG_EXACT_EVERY=<n>` sets the refresh interval in iterations; the refresh is skipped under the shared tree). On Fine #70 it finds the only winning move, 1.Kb1, in about 1 s. See [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ---
 

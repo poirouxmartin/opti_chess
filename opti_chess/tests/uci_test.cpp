@@ -8,6 +8,7 @@
 #include "board.h"
 #include "puzzle.h"
 #include "exploration.h"
+#include "gui.h"
 #include "uci.h"
 #include <set>
 #include <sstream>
@@ -242,7 +243,7 @@ TEST(Uci, ScoreCpAndMate) {
     EXPECT_EQ(uci_score(bl, 48), "cp -48");
 }
 
-// The UCI front end searches in tree mode: no node is published in the DAG node map
+// Tree mode (g_runner_use_dag off): no node is published in the DAG node map
 TEST(Uci, RunnerTreeModeKeepsNodeMapEmpty) {
     Puzzle p;
     p.fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
@@ -257,6 +258,12 @@ TEST(Uci, RunnerTreeModeKeepsNodeMapEmpty) {
     g_runner_use_dag = prev;
     EXPECT_GT(dag_nodes, 0u);
     EXPECT_EQ(tree_nodes, 0u);
+}
+
+// Games are played in DAG mode by default, in the runner (UCI go) and in the GUI
+TEST(Uci, GamesUseTheDagByDefault) {
+    EXPECT_TRUE(g_runner_use_dag);
+    EXPECT_TRUE(main_GUI._tt_node_dag);
 }
 
 // A timed DAG search refreshes the graph values periodically, not after every

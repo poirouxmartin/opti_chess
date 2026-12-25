@@ -11,7 +11,7 @@ iteration budget (speed differences are measured separately with perf_compare).
 Examples (from the repo root):
   python scripts/move_quality.py positions --stockfish SF.exe --games 120 --out C:/tmp/mq/pos.txt
   python scripts/move_quality.py score --engine opti_chess_cli.exe --stockfish SF.exe \
-      --positions C:/tmp/mq/pos.txt --nodes 1000 --env OPTI_DAG=1 --out C:/tmp/mq/dag.csv
+      --positions C:/tmp/mq/pos.txt --nodes 1000 --env OPTI_NO_DAG=1 --out C:/tmp/mq/tree.csv
   python scripts/move_quality.py compare C:/tmp/mq/tree.csv C:/tmp/mq/dag.csv
 
 The engine is launched with the 'uci' argument. Stockfish scores are cached in

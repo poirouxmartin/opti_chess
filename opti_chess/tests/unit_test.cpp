@@ -8159,6 +8159,33 @@ TEST(GraphGame, RefreshPropagatesExactValue) {
     root._children.clear(); // the children live on the stack: no recycling through the root
 }
 
+// A node the search never expanded keeps the value of its own quiescence: the refresh does not walk
+// the quiescence nodes below it. Once expanded (more than one visit) its children give its value.
+TEST(GraphGame, RefreshTakesUnexpandedNodesAsLeaves) {
+    Board root_board; root_board.from_fen("4k3/8/8/8/8/8/8/R3K3 w - - 0 1");
+    Board a_board; a_board.from_fen("R3k3/8/8/8/8/8/8/4K3 b - - 1 1");
+    Board q_board; q_board.from_fen("R7/4k3/8/8/8/8/8/4K3 w - - 2 2");
+    Node root(&root_board);
+    Node a(&a_board);
+    Node q(&q_board);
+    root._deep_evaluation._value = 0;
+    a._deep_evaluation._value = 300;
+    q._deep_evaluation._value = 500;
+    root.add_child(&a, Move(0, 0, 7, 0));
+    a.add_child(&q, Move(7, 4, 6, 4));
+    PositionHistory history;
+    a._iterations = 1;
+    EXPECT_EQ(refresh_graph_values(&root, history), 2); // root and a only
+    EXPECT_EQ(a._deep_evaluation._value, 300);
+    EXPECT_EQ(root._deep_evaluation._value, 300);
+    a._iterations = 2;
+    EXPECT_EQ(refresh_graph_values(&root, history), 3);
+    EXPECT_EQ(a._deep_evaluation._value, 500);
+    EXPECT_EQ(root._deep_evaluation._value, 500);
+    root._children.clear(); // the children live on the stack: no recycling through the root
+    a._children.clear();
+}
+
 // ============================================================================
 // Shared evaluation attack maps: the terms built on them must stay bit-identical
 // ============================================================================
