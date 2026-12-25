@@ -5,7 +5,7 @@
 //    move counter). shared_zobrist() is the single process-wide key set; Board::make_move
 //    updates the key incrementally from it (copy-make, no unmake).
 //  - TranspositionTable (thread_local `transposition_table`): key -> ZobristEntry
-//    {_eval, _depth, TTFlag}. Quiescence values are stored from the SIDE-TO-MOVE point of view
+//    {_eval, _depth, TTFlag, _uncertainty}. Quiescence values are stored from the SIDE-TO-MOVE point of view
 //    (Evaluation::_value is white-positive: convert at the boundary).
 //  - TTFlag: TT_EXACT, TT_ALPHA (upper bound), TT_BETA (lower bound), TT_STANDPAT (static floor,
 //    consumed like TT_BETA, never an exact value).
@@ -51,9 +51,10 @@ public:
 	int _eval = 0;
 	int _depth = 0;
 	TTFlag _flag = TT_EXACT;
+	uint8_t _uncertainty = 0; // Evaluation::uncertainty_byte() of the stored value, for display only
 
 	ZobristEntry() = default;
-	ZobristEntry(int eval, int depth, TTFlag flag) : _eval(eval), _depth(depth), _flag(flag) {}
+	ZobristEntry(int eval, int depth, TTFlag flag, uint8_t uncertainty = 0) : _eval(eval), _depth(depth), _flag(flag), _uncertainty(uncertainty) {}
 };
 
 struct TTStats {
@@ -80,7 +81,7 @@ public:
 	void init(const int length = 5000000, const Zobrist* zobrist = nullptr, bool display = false);
 	bool contains(uint64_t key) const;
 	const ZobristEntry* probe(uint64_t key);
-	void store(uint64_t key, int eval, int depth, TTFlag flag);
+	void store(uint64_t key, int eval, int depth, TTFlag flag, uint8_t uncertainty = 0);
 	void clear();
 	string stats_string() const;
 };

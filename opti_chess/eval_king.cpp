@@ -2276,3 +2276,20 @@ int Board::get_queen_safety(bool color, const EvalControls& ctx) const {
 	return queen_safety_value;
 }
 
+// A value read from the transposition table keeps its real uncertainty in _tt_uncertainty
+uint8_t Evaluation::uncertainty_byte() const {
+	if (_uncertainty == 0.0f) return _tt_uncertainty;
+	return (uint8_t)(std::clamp(_uncertainty, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+Evaluation Evaluation::shown() const {
+	Evaluation e = *this;
+	// A mate or an exact draw is certain
+	const bool certain = 10 * abs(_value) > mate_value || (_winnable_white == 0.0f && _winnable_black == 0.0f);
+	if (_evaluated && !certain && _uncertainty == 0.0f && _tt_uncertainty != 0) {
+		e._uncertainty = _tt_uncertainty / 255.0f;
+		e.get_WDL();
+		e.get_average_score();
+	}
+	return e;
+}
