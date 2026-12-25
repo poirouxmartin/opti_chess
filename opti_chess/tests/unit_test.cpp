@@ -8372,6 +8372,20 @@ TEST(EvalMaps, TermsMatchGolden) {
     EXPECT_EQ(h, 0xf2b9e56a173a710cULL);
 }
 
+void apply_weight_overrides(Evaluator& e, const char* spec);
+
+TEST(Evaluation, WeightOverrides) {
+	const Evaluator defaults;
+	Evaluator e;
+	apply_weight_overrides(e, nullptr);
+	apply_weight_overrides(e, "unknown=3,king_safety,king=4,");
+	EXPECT_FLOAT_EQ(e._king_safety, defaults._king_safety) << "unknown or partial names change nothing";
+	apply_weight_overrides(e, "king_safety=0.55,short_term_piece_mobility=0.2");
+	EXPECT_FLOAT_EQ(e._king_safety, 0.55f);
+	EXPECT_FLOAT_EQ(e._short_term_piece_mobility, 0.2f);
+	EXPECT_FLOAT_EQ(e._long_term_piece_mobility, defaults._long_term_piece_mobility);
+}
+
 // Golden checksum of the full static evaluation (value, uncertainty, winnability, average
 // score) and of the sorted move order over fixed-seed random playouts, captured on ed1dfe8.
 // Guards the speed-only refactors of the evaluation, move generation and ordering: a pure

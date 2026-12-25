@@ -1,7 +1,33 @@
 #include "evaluation.h"
+#include <cstdlib>
+#include <sstream>
+#include <string>
+
+// Overrides weights from "name=value,name=value" (OPTI_EVAL_WEIGHTS, A/B measurements without a
+// rebuild). Unknown names are ignored.
+void apply_weight_overrides(Evaluator& e, const char* spec) {
+	if (spec == nullptr) return;
+	const struct { const char* name; float* value; } weights[] = {
+		{ "piece_value", &e._piece_value }, { "piece_positioning", &e._piece_positioning }, { "bishop_pair", &e._bishop_pair },
+		{ "player_trait", &e._player_trait }, { "king_safety", &e._king_safety }, { "pawn_structure", &e._pawn_structure },
+		{ "attacks", &e._attacks }, { "open_files", &e._open_files }, { "square_controls", &e._square_controls },
+		{ "alignments", &e._alignments }, { "piece_activity", &e._piece_activity }, { "weak_squares", &e._weak_squares },
+		{ "trapped_pieces", &e._trapped_pieces }, { "queen_safety", &e._queen_safety },
+		{ "short_term_piece_mobility", &e._short_term_piece_mobility }, { "long_term_piece_mobility", &e._long_term_piece_mobility },
+	};
+	std::istringstream items(spec);
+	for (std::string item; std::getline(items, item, ',');) {
+		const size_t eq = item.find('=');
+		if (eq == std::string::npos) continue;
+		for (const auto& w : weights)
+			if (item.substr(0, eq) == w.name) *w.value = (float)atof(item.c_str() + eq + 1);
+	}
+}
 
 // Default constructor
 Evaluator::Evaluator() {
+	static const char* const spec = getenv("OPTI_EVAL_WEIGHTS");
+	apply_weight_overrides(*this, spec);
 }
 
 // Copy constructor

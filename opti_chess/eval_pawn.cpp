@@ -1196,6 +1196,12 @@ int Board::get_pawn_structure(float display_factor, const EvalControls& ctx)
 	// Passer sub-component scale: applied here so display AND total
 	// see scaled values (the x0.2 structure coef applies later outside).
 	passed_pawns_value *= pp_scale;
+	// OPTI_PP_MID=f: factor on the whole term at the start of the game, rising linearly to 1 when
+	// the game has progressed by pp_mid_end (the race and the paths ignore the pieces on the board)
+	static const float pp_mid = [] { const char* e = getenv("OPTI_PP_MID"); return e ? (float)atof(e) : 1.0f; }();
+	static const float pp_mid_end = [] { const char* e = getenv("OPTI_PP_MID_END"); return e ? (float)atof(e) : 0.8f; }();
+	if (pp_mid < 1.0f && _adv < pp_mid_end)
+		passed_pawns_value *= pp_mid + (1.0f - pp_mid) * max(0.0f, _adv) / pp_mid_end;
 
 	//cout << "Passed pawns total value: " << passed_pawns_value << endl;
 
