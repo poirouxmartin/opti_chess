@@ -829,3 +829,52 @@ bool Board::move_may_give_check(const Move& move, const int king_sq) const noexc
 		| (diag_attacks(king_sq, occ) & (after(3) | after(5)))
 		| (rect_attacks(king_sq, occ) & (after(4) | after(5)))) != 0;
 }
+
+CheckTargets Board::check_targets(const bool white_mover, const int king_sq) const noexcept
+{
+	const uint64_t* own = _bitboards + (white_mover ? 0 : 6);	// own[1..6] = pawn..king
+	const uint64_t occ = _occupancies[2];
+	const uint64_t diag = diag_attacks(king_sq, occ);
+	const uint64_t rect = rect_attacks(king_sq, occ);
+
+	CheckTargets t;
+	t.king_sq = king_sq;
+	t.direct[1] = ATTACKS.pawn[white_mover ? 1 : 0][king_sq];
+	t.direct[2] = ATTACKS.knight[king_sq];
+	t.direct[3] = diag;
+	t.direct[4] = rect;
+	t.direct[5] = diag | rect;
+	for (int type = 1; type <= 5; type++)
+		t.already_attacked |= (t.direct[type] & own[type]) != 0;
+
+	// Only the first piece met on a line from the king can uncover something, and only when a
+	// slider of that line type stands behind it
+	const uint64_t mover = _occupancies[white_mover ? 0 : 1];
+	if (const uint64_t first = diag & mover; first && (diag_attacks(king_sq, occ & ~first) & (own[3] | own[5])))
+		t.discoverers |= first;
+	if (const uint64_t first = rect & mover; first && (rect_attacks(king_sq, occ & ~first) & (own[4] | own[5])))
+		t.discoverers |= first;
+	return t;
+}
+
+CheckTargets Board::own_check_targets() const noexcept
+{
+	const uint64_t enemy_king = _bitboards[_player ? b_king : w_king];
+	return enemy_king ? check_targets(_player, static_cast<int>(_tzcnt_u64(enemy_king))) : CheckTargets();
+}
+
+bool Board::move_may_give_check(const Move& move, const CheckTargets& targets) const noexcept
+{
+	const int from = move.start_row * 8 + move.start_col;
+	if (targets.already_attacked || (targets.discoverers & SQUARE_MASKS[from]))
+		return move_may_give_check(move, targets.king_sq);
+
+	// Castling, en passant and promotions answer true, as in the full test
+	const uint8_t type = piece_type(_array[move.start_row][move.start_col]);
+	if (type == 6)
+		return abs(move.end_col - move.start_col) == 2;
+	if (type == 1 && (move.end_row == 0 || move.end_row == 7 || (move.end_col != move.start_col && _array[move.end_row][move.end_col] == none)))
+		return true;
+
+	return (targets.direct[type] & SQUARE_MASKS[move.end_row * 8 + move.end_col]) != 0;
+}

@@ -532,13 +532,14 @@ bool Board::sort_moves() {
 	struct MoveScore { int index; int score; };
 	MoveScore scored_moves[max_moves];
 	int move_count = 0;
+	const CheckTargets targets = own_check_targets();
 
 	for (int i = 0; i < _got_moves; ++i) {
 		Move& move = _moves[i];
 		int from = _array[move.start_row][move.start_col];
 		int to = _array[move.end_row][move.end_col];
 
-		assign_move_flags(&move); // when assign_move_flags is light or bitboard-based
+		assign_move_flags(&move, &targets);
 
 		int score = 0;
 		int piece_value = piece_values[from];
@@ -1258,9 +1259,10 @@ void Board::assign_all_move_flags() {
 	//	return; // The flags have already been assigned
 	//}
 
+	const CheckTargets targets = own_check_targets();
 	for (uint8_t m = 0; m < _got_moves; m++) {
 		Move& move = _moves[m];
-		assign_move_flags(&move);
+		assign_move_flags(&move, &targets);
 	}
 
 	//// The flags have been assigned
@@ -1278,7 +1280,7 @@ void Board::switch_trait() {
 }
 
 // Assigns the flags of a given move
-void Board::assign_move_flags(Move* move) {
+void Board::assign_move_flags(Move* move, const CheckTargets* targets) {
 
 	// r3k3/p1p2pp1/2p5/1p2P3/1qPK4/7r/PP1PR3/R1BQ4 b q - 0 22 : Dxc4# ?
 
@@ -1309,7 +1311,7 @@ void Board::assign_move_flags(Move* move) {
 	// A move that cannot check the enemy king gets neither IS_CHECK nor IS_MATE: skip the trial
 	// make_move below (the enemy king square comes from its bitboard, never stale)
 	if (const uint64_t enemy_king = _bitboards[_player ? b_king : w_king];
-		enemy_king && !move_may_give_check(*move, static_cast<int>(_tzcnt_u64(enemy_king)))) {
+		enemy_king && !(targets ? move_may_give_check(*move, *targets) : move_may_give_check(*move, static_cast<int>(_tzcnt_u64(enemy_king))))) {
 		// The trial make_move resets the cached game advancement (reset_eval) and the restore
 		// below does not undo it; sort_moves reads _adv right after, so keep that side effect
 		reset_eval();

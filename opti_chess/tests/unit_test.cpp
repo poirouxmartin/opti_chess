@@ -7903,9 +7903,13 @@ static void check_may_give_check_tree(Board& board, int depth, int fen_index, in
     // Square of the king of the side NOT to move (the king that can be checked)
     const int ksq = board._player ? board._black_king_pos.row * 8 + board._black_king_pos.col
                                   : board._white_king_pos.row * 8 + board._white_king_pos.col;
+    const CheckTargets targets = board.check_targets(board._player, ksq);
 
     for (int i = 0; i < board._got_moves; i++) {
         const Move m = board._moves[i];
+        // The per-position targets give the same answer as the full test of the move
+        EXPECT_EQ(board.move_may_give_check(m, targets), board.move_may_give_check(m, ksq))
+            << "FEN index " << fen_index << ": move " << board.move_label(m) << " in " << board.to_fen();
         Board child;
         child.minimal_copy_data(board);
         child.make_move(m);

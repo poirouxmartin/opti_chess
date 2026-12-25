@@ -532,6 +532,18 @@ inline int pop_lsb(uint64_t& bb) noexcept {
 	return sq;
 }
 
+// What a move must do to check the king on king_sq, computed once per position for all the moves of
+// one side (Board::check_targets)
+struct CheckTargets {
+	// Squares from which a piece of each type (1..6 = pawn..king) attacks the king
+	uint64_t direct[7] = {};
+	// Pieces of the mover that may uncover a check by leaving their square
+	uint64_t discoverers = 0;
+	int king_sq = 0;
+	// The mover already attacks the king (illegal position): the squares above are not enough
+	bool already_attacked = false;
+};
+
 // Every square a piece standing on sq could attack on some board: queen lines plus knight jumps (movegen.cpp)
 uint64_t square_reach_mask(int sq) noexcept;
 
@@ -782,6 +794,12 @@ public:
 
 	// Conservative filter: false only when the move cannot check the king on king_sq (row * 8 + col)
 	bool move_may_give_check(const Move& move, int king_sq) const noexcept;
+
+	// Same answer, for the moves of the side the targets were computed for
+	bool move_may_give_check(const Move& move, const CheckTargets& targets) const noexcept;
+
+	// Check squares of the moves of one side against the king on king_sq
+	CheckTargets check_targets(bool white_mover, int king_sq) const noexcept;
 
 	// Displays the list of moves
 	void display_moves();
@@ -1097,8 +1115,11 @@ public:
 	// Switches the side to move
 	void switch_trait();
 
-	// Assigns the flags to a given move
-	void assign_move_flags(Move *move);
+	// Assigns the flags to a given move (targets: check squares of the side to move, optional)
+	void assign_move_flags(Move *move, const CheckTargets* targets = nullptr);
+
+	// Check squares of the side to move against the enemy king
+	CheckTargets own_check_targets() const noexcept;
 
 	// Resets the bitboards to 0
 	void reset_bitboards();
