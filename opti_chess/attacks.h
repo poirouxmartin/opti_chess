@@ -8,6 +8,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <intrin.h>
 
 namespace attacks {
 
@@ -61,16 +62,18 @@ namespace attacks {
 
 	inline constexpr AttackTables ATTACKS = make_attack_tables();
 
-	// Squares reached along one ray, stopping on (and including) the first blocker
+	// Squares reached along one ray, stopping on (and including) the first blocker. Branch-free, one
+	// table read: the ray is cut by a mask of the squares up to the nearest blocker (no blocker: the
+	// mask holds the whole ray).
 	inline uint64_t ray_attacks(const int d, const int sq, const uint64_t occ) noexcept {
 		const uint64_t ray = ATTACKS.ray[d][sq];
 		const uint64_t blockers = ray & occ;
-		if (!blockers)
-			return ray;
 		// Directions 2, 3, 6, 7 increase the square index: nearest blocker = lowest bit
-		const bool increasing = (d & 2) != 0;
-		const int b = increasing ? std::countr_zero(blockers) : 63 - std::countl_zero(blockers);
-		return ray ^ ATTACKS.ray[d][b];
+		if ((d & 2) != 0)
+			return ray & (blockers ^ (blockers - 1));
+		unsigned long nearest;
+		_BitScanReverse64(&nearest, blockers | 1);
+		return ray & (~0ULL << nearest);
 	}
 
 	inline uint64_t diag_attacks(const int sq, const uint64_t occ) noexcept {
