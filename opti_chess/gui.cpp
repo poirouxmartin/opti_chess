@@ -1760,14 +1760,16 @@ void GUI::compute_worker() {
 		sync_bench_env();
 		g_tt_node_dag = _tt_node_dag;
 		g_tt_main_search = _tt_main_search;
+		bool drained = true; // no search before: it would reuse slots still referenced
 		{
 			// Subtrees dropped by play/reset on the UI thread: freed here,
 			// before this search reuses the arenas (same lock as tree surgery)
 			std::lock_guard<std::mutex> lock(_tree_mutex);
-			if (!_deferred_free.pending.empty()) {
+			if (!_deferred_free.empty()) {
 				const auto t_free0 = std::chrono::steady_clock::now();
-				const size_t freed = _deferred_free.drain(_root_exploration_node);
-				debug_log("[worker] freed %d deferred subtrees (%.1f ms)", (int)freed,
+				// Stopped by the next played move: the rest is freed at the next start
+				drained = _deferred_free.drain(_root_exploration_node, &_compute_running);
+				debug_log("[worker] deferred subtrees %s (%.1f ms)", drained ? "freed" : "partly freed",
 					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_free0).count());
 			}
 		}
@@ -1780,7 +1782,7 @@ void GUI::compute_worker() {
 		g_dag_last_reach = 0;
 		_worker_phase.store(1, std::memory_order_release); // search
 		_phase_since.store(begin, std::memory_order_release);
-		while (_compute_running.load(std::memory_order_relaxed)) {
+		while (drained && _compute_running.load(std::memory_order_relaxed)) {
 		_worker_phase.store(1, std::memory_order_relaxed); // search
 		_phase_since.store(clock(), std::memory_order_relaxed);
 		// Time budget check: if > 0, respect it (puzzle mode); if == 0, run forever (continuous)

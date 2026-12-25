@@ -7525,8 +7525,12 @@ TEST(Puzzle, DisplayRepetitionCut) {
     static Evaluator evaluator;
     // The saturation check below is about refining a full arena: no pruning
     struct NoPrune { bool saved = g_arena_pruning; NoPrune() { g_arena_pruning = false; } ~NoPrune() { g_arena_pruning = saved; } } no_prune;
-    monte_node_buffer.init(30000, false);
-    monte_board_buffer.init(30000, false);
+    // Roomy arena: init() is a no-op on the one an earlier test left, and 30000 nodes were
+    // full long before the saturation step below
+    monte_node_buffer.remove();
+    monte_board_buffer.remove();
+    monte_node_buffer.init(200000, false);
+    monte_board_buffer.init(200000, false);
     monte_node_buffer.reset();
     monte_board_buffer.reset();
     node_map.clear();
@@ -7569,14 +7573,13 @@ TEST(Puzzle, DisplayRepetitionCut) {
             << "threefold root shows the draw, dag=" << dag;
         root_board->_positions_history[root_board->_zobrist_key] = 1; // restore for search phases
     }
-    // Verdict stability across a saturation boundary (drain-simulated so it
-    // holds on any arena size: init() is a no-op when an earlier test
-    // already sized the pools).
+    // Verdict stability across a saturation boundary (drain-simulated)
     g_tt_node_dag = false;
     root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 3000, 10);
     const Move most_roomy = root->get_most_explored_child_move();
     const Move best_roomy = root->get_best_score_move(0.005, 5.0);
     const int deep_roomy = root->_deep_evaluation._value;
+    ASSERT_FALSE(monte_board_buffer.is_full() || monte_node_buffer.is_full()) << "no boundary to cross";
     std::vector<int> saved_boards, saved_nodes;
     int bi = 0;
     while ((bi = monte_board_buffer.get_first_free_index()) != -1) saved_boards.push_back(bi);
@@ -7891,6 +7894,76 @@ TEST(GuiMovePerf, RecycleAfterLongThinkIsFast) {
 		// A played move must show up at once: 250 ms is a visible but tolerable hitch
 		EXPECT_LT(ms, 250.0) << (dag ? "dag" : "tree");
 	}
+}
+
+// A second move played while the worker still frees the subtrees of the first one
+// waited for the whole job (2.3 s after 60000 iterations): the drain must stop when
+// asked, and the next one must finish it without losing a slot
+TEST(GuiMovePerf, DrainStopsForTheNextMove) {
+	static Evaluator evaluator;
+	const PoolSizing ps = compute_pool_sizing();
+	if (!monte_board_buffer._init) monte_board_buffer.init(ps.board_length);
+	if (!monte_node_buffer._init) monte_node_buffer.init(ps.node_length);
+	for (const bool dag : { false, true }) {
+		monte_board_buffer.reset(); monte_node_buffer.reset();
+		transposition_table.clear(); node_map.clear();
+		g_buffers_full_logged = false; g_tt_main_search = false; g_tt_node_dag = dag;
+		g_search_abort.store(false, std::memory_order_release);
+		g_search_deadline.store((clock_t)0, std::memory_order_release);
+		Board b;
+		b.from_fen("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 8");
+		Board* root_board = monte_board_buffer.get_first_free_board();
+		root_board->copy_data(b, false, true);
+		root_board->_is_active = true;
+		Node* root = monte_node_buffer.get_first_free_node();
+		root->reset(false);
+		root->_board = root_board;
+		root->_is_active = true;
+		root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 5000, 10);
+		DeferredFree deferred;
+		auto play = [&] {
+			const Move played = root->get_most_explored_child_move();
+			deferred.detach_children(root, &played);
+			Node* const next_root = root->_children[played]._node;
+			root->reset(false);
+			next_root->_parent_count--;
+			recycle_detached_node(root);
+			root = next_root;
+			transposition_table.clear(); node_map.clear();
+		};
+		play();
+		std::atomic<bool> running{ false };
+		const size_t free_before = monte_node_buffer._free_indices.size();
+		EXPECT_FALSE(deferred.drain(root, &running)) << (dag ? "dag" : "tree") << ": stopped at once";
+		EXPECT_LT(monte_node_buffer._free_indices.size() - free_before, (size_t)256) << (dag ? "dag" : "tree");
+		EXPECT_FALSE(deferred.empty());
+		// The second move detaches its own subtrees while the first ones are still there
+		play();
+		running = true;
+		EXPECT_TRUE(deferred.drain(root, &running)) << (dag ? "dag" : "tree");
+		EXPECT_TRUE(deferred.empty());
+		// What is left is exactly the live tree, and it can still be searched
+		std::unordered_set<Node*> live{ root };
+		std::vector<Node*> stack{ root };
+		while (!stack.empty()) {
+			Node* const n = stack.back(); stack.pop_back();
+			for (auto const& [m, link] : n->_children)
+				if (link._node != nullptr && live.insert(link._node).second) stack.push_back(link._node);
+		}
+		for (Node* n : live) EXPECT_TRUE(n->_is_active);
+		EXPECT_EQ(monte_node_buffer._length - (int)monte_node_buffer._free_indices.size(), (int)live.size()) << (dag ? "dag" : "tree");
+		root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 500, 10);
+		EXPECT_FALSE(root->get_most_explored_child_move().is_null_move());
+		deferred.detach_children(root, nullptr);
+		root->reset(false);
+		root->_is_active = true;
+		EXPECT_TRUE(deferred.drain(root));
+		recycle_detached_node(root);
+		EXPECT_EQ((int)monte_node_buffer._free_indices.size(), monte_node_buffer._length) << (dag ? "dag" : "tree");
+		EXPECT_EQ((int)monte_board_buffer._free_indices.size(), monte_board_buffer._length) << (dag ? "dag" : "tree");
+	}
+	monte_board_buffer.reset(); monte_node_buffer.reset();
+	g_tt_node_dag = false;
 }
 
 // CTRL-P held _tree_mutex while it waited for the worker, which needs that mutex
@@ -8373,8 +8446,23 @@ TEST(EvalMaps, TermsMatchGolden) {
     EXPECT_EQ(h, 0xf2b9e56a173a710cULL);
 }
 
+void apply_weight_overrides(Evaluator& e, const char* spec);
+
+TEST(Evaluation, WeightOverrides) {
+	const Evaluator defaults;
+	Evaluator e;
+	apply_weight_overrides(e, nullptr);
+	apply_weight_overrides(e, "unknown=3,king_safety,king=4,");
+	EXPECT_FLOAT_EQ(e._king_safety, defaults._king_safety) << "unknown or partial names change nothing";
+	apply_weight_overrides(e, "king_safety=0.55,short_term_piece_mobility=0.2");
+	EXPECT_FLOAT_EQ(e._king_safety, 0.55f);
+	EXPECT_FLOAT_EQ(e._short_term_piece_mobility, 0.2f);
+	EXPECT_FLOAT_EQ(e._long_term_piece_mobility, defaults._long_term_piece_mobility);
+}
+
 // Golden checksum of the full static evaluation (value, uncertainty, winnability, average
-// score) and of the sorted move order over fixed-seed random playouts, captured on ed1dfe8.
+// score) and of the sorted move order over fixed-seed random playouts, captured again on
+// 2026-12-25 with the refitted weights (docs/THREATS-2512.md, section 3).
 // Guards the speed-only refactors of the evaluation, move generation and ordering: a pure
 // optimisation keeps it. An intentional evaluation change re-captures it (say so in the commit).
 TEST(EvalIdentity, FullEvaluationGolden) {
@@ -8427,7 +8515,7 @@ TEST(EvalIdentity, FullEvaluationGolden) {
     }
     cout << "  EvalIdentity: positions=" << positions << " checksum=" << std::hex << h << std::dec << endl;
     EXPECT_EQ(positions, 19627);
-    EXPECT_EQ(h, 0xbd5117c5586eaf3bULL);
+    EXPECT_EQ(h, 0xb375602ab4cc4336ULL);
 }
 
 // Golden checksum of the move lists: order out of get_moves (std::sort is unstable, so the sorted

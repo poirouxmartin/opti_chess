@@ -585,10 +585,15 @@ void recycle_detached_node(Node* node);
 // The owner serialises detach/drain with any search on these arenas.
 struct DeferredFree {
 	std::vector<Node*> pending;
+	// Nodes found unreachable by a drain that was stopped, still to be freed
+	std::vector<Node*> dead;
+	bool empty() const { return pending.empty() && dead.empty(); }
 	// Detaches every child of `parent` except `keep` (nullptr: all of them) and
 	// queues those no other parent references. Does not clear parent->_children.
 	void detach_children(Node* parent, const Move* keep);
-	// Frees the queued subtrees; in DAG mode also frees the arena nodes that
-	// `live_root` no longer reaches. Returns how many subtrees were queued.
-	size_t drain(Node* live_root);
+	// Frees the queued subtrees: every node of this thread's arena that
+	// `live_root` no longer reaches. Stops early once `running` is false (the
+	// GUI waits for the worker before it shows a move); the next call goes on.
+	// Returns true when nothing is left: allocate nothing in the arena before.
+	bool drain(Node* live_root, const std::atomic<bool>* running = nullptr);
 };
