@@ -7,8 +7,9 @@
 - TIME-100: not conclusive. The machine was shared with a local LLM server; two runs of main gave 3940 and 4000 (chi2 20.7 between them) and the score follows the node total of each run, not the configuration (section 5.2).
 - Fine #70 ladder, strict criterion of 2026-12-24 (section 2): main finds Kb1 at 13500 iterations (665 ms), +868 against +49 for the best other move; before that, from about 9000, Kb1 was already first but Kb2 and Ka2 sat at +204, which does not count. Dropping the visit import together with a 4x more frequent exact refresh (count+e256) finds every step S1-S7 within 6000 iterations (S7: 6000, 121 ms, +440 against 0). The selection half of the edge-visit fix hurts S4 and S7. Tree mode fails S4-S7 at 100000 iterations.
 - Why Fine #70 is not solved in milliseconds: section 4.
-- Decision of 2026-12-24: count+e256 is adopted as the default DAG search (section 8). Elsewhere in this document "main" means the engine before that change, except in section 9.
+- Decision of 2026-12-24: count+e256 is adopted as the default DAG search (section 8). Elsewhere in this document "main" means the engine before that change, except in sections 9 and 10.
 - DAG vs tree match (section 9): over 1600 games DAG mode scores 46.4 %, -25 Elo (95 % CI -38 to -11). Tree mode stays the UCI default.
+- Cause and fix (section 10): at equal iterations the DAG plays as well as the tree (400 endgames, 0 Elo, -25 to +25); it was slower, 21 to 25 % more time in endgames. With the fix (7 to 14 %) a new match of 1600 games gives DAG mode 52.2 %, +15 Elo (95 % CI +2 to +28).
 
 ## 2. Method
 
@@ -137,7 +138,7 @@ gtests under the strict criterion (helper fine70_found, opti_chess/tests/unit_te
 
 ## 6. Proposed correction order
 
-1. DONE 2026-12-24 (section 8). Count half of the edge-visit fix together with a shorter refresh period (count+e256): best strict ladder (every step within 6000 iterations, S7 in 121 ms against 665 ms on main), puzzles unchanged at NODES-500, Fine #70 gtests green under the strict criterion. The DAG vs tree match is in section 9: DAG mode is about 25 Elo weaker.
+1. DONE 2026-12-24 (section 8). Count half of the edge-visit fix together with a shorter refresh period (count+e256): best strict ladder (every step within 6000 iterations, S7 in 121 ms against 665 ms on main), puzzles unchanged at NODES-500, Fine #70 gtests green under the strict criterion. The DAG vs tree match is in section 9 (DAG mode about 25 Elo weaker), the cause and the fix in section 10.
 2. DONE 2026-12-24: selection half (edge-only selection) dropped.
 3. Tie rank (OPTI_TIE_RANK) as a cheap follow-up, separately measured.
 4. Stalemate scoring and quiescence node sharing (defects 10, 4).
@@ -179,7 +180,7 @@ Time per move: both sides use the same clock, so the time per move is equal and 
 | Openings | 72.8 / 72.1 | 6058 / 6515 | -8 % |
 | Endgames | 86.1 / 85.9 | 8161 / 9362 | -13 % |
 
-Time for the same number of iterations, measured separately after the match with OPTI_SEED=42 (one search at a time, modes interleaved, best of 2 runs, geometric mean of the DAG/tree ratio per position, 95 % CI):
+(Superseded by section 10.2: the best of 2 runs is measured with a warm evaluation cache.) Time for the same number of iterations, measured separately after the match with OPTI_SEED=42 (one search at a time, modes interleaved, best of 2 runs, geometric mean of the DAG/tree ratio per position, 95 % CI):
 
 | Set | 500 iterations (60 positions) | 5000 iterations (24 positions) |
 |---|---|---|
@@ -190,6 +191,83 @@ Notes and limits:
 
 - 38 games ended on time (22 lost by DAG, 16 by tree), 34 of them between games 201 and 600. The machine was shared with other work; a temporary load is a likely cause but was not verified. Without the pairs that contain such a game (1544 games left): openings -19 (-39 to +2), endgames -29 (-47 to -12), all -24 (-38 to -10). The openings result alone is then not significant.
 - No illegal move, and no game reached the 400-ply limit.
-- How much of the loss comes from the lower speed and how much from the choice of moves was not measured. A match at equal iterations would separate the two.
+- How much of the loss comes from the lower speed and how much from the choice of moves was not measured. A match at equal iterations would separate the two (done in section 10).
 - One fast time control only. The better Fine #70 ladder in DAG mode (section 5.3) concerns blocked pawn endings and does not contradict this result.
 - No engine change and no change of default follow from this match: tree mode stays the UCI default.
+
+## 10. Cause of the gap and fix (2026-12-24, branch dev/poiroux/dag-gap-2412)
+
+Question left open by section 9: is the DAG weaker because it is slower, or because it chooses worse moves?
+
+### 10.1 Same number of iterations: the choice of moves is not the cause
+
+At the section 9 time control a move gets about 700 iterations from an opening start and about 2000 from an endgame start. These budgets are used below, so speed plays no part.
+
+- Move quality, 1200 endgame positions, 2000 iterations, each move scored by Stockfish 17 at depth 14 (expected points lost per move, x1000): tree 20.6, DAG 19.5, paired difference +1.1 +- 1.3 (standard error) in favour of the DAG. 16 % of the moves differ.
+- Move quality, 2200 positions of all phases, 700 iterations: tree 33.8, DAG 33.5, difference +0.4 +- 0.5. 5 % of the moves differ.
+- Match, endgame starts, 2000 iterations per move, engine of section 9: 400 games, +151 =98 -151, 50.0 %, 0 Elo (95 % CI -25 to +25).
+
+Variants of the DAG search, same 1200 endgames and 2000 iterations. None differs from the others or from the tree by more than the noise (difference to the tree, standard error 1.0 to 1.3):
+
+| Variant | Loss | Difference to the tree |
+|---|---|---|
+| DAG of section 9 | 19.5 | +1.1 |
+| Unexpanded nodes as leaves (adopted, 10.3) | 19.7 | +0.9 |
+| same, refresh every 64 iterations instead of 256 | 19.7 | +0.9 |
+| same, refresh copies the whole evaluation (WDL included) of the node that gives the value | 19.1 | +1.4 |
+| same, a repetition links the existing node instead of a private copy | 19.8 | +0.7 |
+| same, selection on edge visits only | 19.6 | +0.9 |
+| same, root choice on the visits of the node instead of the edge | 19.7 | +0.9 |
+| no refresh at all | 20.1 | +0.4 |
+
+### 10.2 Same number of iterations: the DAG was slower
+
+Time measured by replaying games of the endgame match (every second ply up to ply 70, 2000 iterations, games interleaved between the engines), so that the evaluation cache is as warm as in play. Two sets of 8 games, tree = 1, 95 % margin over the games:
+
+| Engine | Set 1 | Set 2 |
+|---|---|---|
+| Tree | 1.00 | 1.00 |
+| DAG of section 9 | 1.25 (+- 0.04) | 1.21 (+- 0.06) |
+| DAG with the fix | 1.14 (+- 0.04) | 1.07 (+- 0.04) |
+
+Correction to section 9: its table of times at equal iterations keeps the best of 2 runs of the same position. The second run finds the evaluation cache already filled by the first, about three times faster than a new position, so that table does not describe a game. The nodes per second of section 9 come from the games and stand.
+
+Where the extra time went (cycle counters, same replay):
+
+- The refresh walked the whole graph, quiescence nodes included, through a hash table of node addresses. Quiescence nodes are most of the graph, belong to one parent and never change after their creation.
+- Every selection and every backup looked up each child in the hash table of the path history, to detect repetitions. Nearly every lookup answers no.
+- What remains after the fix is mostly not waste. The tree searches a transposition again and gets its quiescence from the transposition table at once; the DAG links the existing node and spends its iterations on other positions. For the same iterations it runs 14 % more quiescence work on new positions. The refresh is down to about 1 % of the time.
+
+### 10.3 Fix
+
+- `refresh_graph_values`: a node never expanded by the search (`_iterations <= 1`) is a leaf with its own quiescence value; the quiescence nodes below it are not walked. The node number is kept in the node instead of a hash table, and the child maps are read once instead of three times.
+- Repetition test: a 1024-slot counter filter on the low bits of the keys of the search history. An empty slot answers "not in the history" without a hash lookup.
+- The filter and the numbering alone give the same moves, node counts and scores as the DAG of section 9 (80 of 80 searches). The leaf rule changes some searches, because the refresh no longer recomputes quiescence values that the quiescence had already settled; the move quality is unchanged (10.1).
+- Tree mode: same moves and node counts (same `bench` signature 957df3cd2f59a9c9, 80 of 80 searches identical).
+
+### 10.4 Checks
+
+- Harness steps run one by one (harness.ps1 stops every opti_chess process of the machine): CI gtest set 200/200, perft-suite 7/7, UCI session as expected, `bench` exit 0. New test GraphGame.RefreshTakesUnexpandedNodesAsLeaves. No existing test was changed.
+- `bench 2000` signature in DAG mode: cec795c719099c2b before, 05621b5e60302572 after.
+- Fine #70, strict criterion: every step S1-S7 found at the same iteration with the same values as the count+e256 row of section 5.3. S7: Kb1 +440, every other move at most 0, at 6000 iterations, held to 100000.
+- Puzzles NODES-500 seed 42: 4070/5000 (4067 before).
+- Not run: the GUI by hand. Its worker uses the same refresh and the same cadence function.
+
+### 10.5 DAG vs tree match with the fix
+
+Same conditions as section 9 (one binary on both sides, DAG side with OPTI_DAG=1, 3 s + 0.03 s, one thread, each start with both colours, 1600 games fixed in advance) with two differences: 2 games at once instead of 4, and new start positions. 400 openings (plies 10 to 23 of Stockfish self-play with near-best random moves, at most 250 cp) and 400 endgames (middlegames of Stockfish self-play with equal pieces of both sides removed, at most 20 points of non-pawn material, then 6 near-best plies, at most 250 cp).
+
+| Set | Games | DAG wins / draws / losses | DAG score | Elo (95 % CI) | z |
+|---|---|---|---|---|---|
+| Openings | 800 | 356 / 128 / 316 | 52.5 % | +17 (-2 to +37) | 1.8 |
+| Endgames | 800 | 307 / 216 / 277 | 51.9 % | +13 (-4 to +31) | 1.5 |
+| All | 1600 | 663 / 344 / 593 | 52.2 % | +15 (+2 to +28) | 2.3 |
+
+Time per move 78.3 ms on both sides. No loss on time, no illegal move.
+
+Reading:
+
+- The gap of section 9 (-25, -38 to -11) is closed: DAG mode is no longer weaker than tree mode at this time control. The lower bound (+2) is close to zero, so "at least equal" is safe, "stronger" is likely but not established for each set alone.
+- The change between the two matches (about 40 Elo) is more than the speed gain alone would suggest. The start positions and the load of the machine differ, and both results carry a margin; no direct match between the old and the new DAG was played.
+- One fast time control. At 20000 iterations per move (6 endgames, cold cache) the DAG with the fix still needs more time than the tree, 1.27 against 1.41 before; longer time controls were not played.
+- Tree mode is still the UCI default. The change of default is Martin's decision.
