@@ -520,8 +520,9 @@ extern thread_local bool g_buffers_full_logged;
 // Default OFF: current behaviour byte for byte, A/B on the same binary.
 extern bool g_tt_main_search;
 
-// #11 Plan B - transposition DAG (node sharing). Runtime A/B, default OFF:
-// OFF = the current tree byte for byte. Not meant to be ON with g_tt_main_search.
+// #11 Plan B - transposition DAG (node sharing). Runtime A/B: OFF here, turned on by
+// the front ends (GUI::_tt_node_dag, g_runner_use_dag, cli.cpp search/solve).
+// OFF = the plain tree. Not meant to be ON with g_tt_main_search.
 extern bool g_tt_node_dag;
 
 // Periodic exact game-value refresh of the DAG (refresh_graph_values in

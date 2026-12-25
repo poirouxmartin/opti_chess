@@ -2,14 +2,15 @@
 
 ## 1. Summary
 
-- Scope: general analysis of the transposition DAG search (mode g_tt_node_dag, default for the puzzle bench, opt-in for UCI via OPTI_DAG). No fix is decided here; each candidate is behind an experiment switch on branch dev/poiroux/dag-analysis-2212 (commit "chore(dag): add experiment switches for the DAG visit accounting").
+- Scope: general analysis of the transposition DAG search (mode g_tt_node_dag, default for the puzzle bench, opt-in for UCI via OPTI_DAG at the time, default everywhere since 2026-12-25). No fix is decided here; each candidate is behind an experiment switch on branch dev/poiroux/dag-analysis-2212 (commit "chore(dag): add experiment switches for the DAG visit accounting").
 - Puzzles NODES-500 seed 42: no candidate changes the score significantly (main 4068/5000, every chi2 < 0.4).
 - TIME-100: not conclusive. The machine was shared with a local LLM server; two runs of main gave 3940 and 4000 (chi2 20.7 between them) and the score follows the node total of each run, not the configuration (section 5.2).
 - Fine #70 ladder, strict criterion of 2026-12-24 (section 2): main finds Kb1 at 13500 iterations (665 ms), +868 against +49 for the best other move; before that, from about 9000, Kb1 was already first but Kb2 and Ka2 sat at +204, which does not count. Dropping the visit import together with a 4x more frequent exact refresh (count+e256) finds every step S1-S7 within 6000 iterations (S7: 6000, 121 ms, +440 against 0). The selection half of the edge-visit fix hurts S4 and S7. Tree mode fails S4-S7 at 100000 iterations.
 - Why Fine #70 is not solved in milliseconds: section 4.
 - Decision of 2026-12-24: count+e256 is adopted as the default DAG search (section 8). Elsewhere in this document "main" means the engine before that change, except in sections 9 and 10.
-- DAG vs tree match (section 9): over 1600 games DAG mode scores 46.4 %, -25 Elo (95 % CI -38 to -11). Tree mode stays the UCI default.
+- DAG vs tree match (section 9): over 1600 games DAG mode scores 46.4 %, -25 Elo (95 % CI -38 to -11), before the fix of section 10.
 - Cause and fix (section 10): at equal iterations the DAG plays as well as the tree (400 endgames, 0 Elo, -25 to +25); it was slower, 21 to 25 % more time in endgames. With the fix (7 to 14 %) a new match of 1600 games gives DAG mode 52.2 %, +15 Elo (95 % CI +2 to +28).
+- Decision of 2026-12-25 (Martin): the DAG is the default in UCI games and in the GUI (section 10.6).
 
 ## 2. Method
 
@@ -270,4 +271,15 @@ Reading:
 - The gap of section 9 (-25, -38 to -11) is closed: DAG mode is no longer weaker than tree mode at this time control. The lower bound (+2) is close to zero, so "at least equal" is safe, "stronger" is likely but not established for each set alone.
 - The change between the two matches (about 40 Elo) is more than the speed gain alone would suggest. The start positions and the load of the machine differ, and both results carry a margin; no direct match between the old and the new DAG was played.
 - One fast time control. At 20000 iterations per move (6 endgames, cold cache) the DAG with the fix still needs more time than the tree, 1.27 against 1.41 before; longer time controls were not played.
-- Tree mode is still the UCI default. The change of default is Martin's decision.
+- Tree mode was still the UCI default for this match. The change of default is section 10.6.
+
+### 10.6 DAG as the default (2026-12-25)
+
+Martin decided to merge the fix and to make the DAG the default.
+
+- UCI `go` no longer turns the DAG off: a plain `opti_chess_cli uci` plays exactly as the DAG side of the match of 10.5 (the OPTI_DAG=1 binary). OPTI_DAG is no longer read. `OPTI_NO_DAG=1` gives the tree.
+- GUI: starts in DAG mode, key `O` toggles.
+- `bench`, `search`, `solve` and the puzzle tests already used the DAG: same signature 05621b5e60302572.
+- Checks on this change: CI gtest set 201/201 (new test Uci.GamesUseTheDagByDefault), perft-suite 7/7, UCI session as expected. Plain UCI at 6000 iterations plays Kb1 on Fine #70 (+432); with `OPTI_NO_DAG=1` it plays Kb2 (`bench 2000` signature 957df3cd2f59a9c9, the tree of 10.3).
+- GUI driven with simulated keys on a hidden desktop: analysis start and stop, four moves played during analysis, switch to the tree and back, normal exit; no crash. One defect found, not caused by the DAG (same in tree mode, present since 2026-09-06): CTRL-P (puzzle run) blocks, because `run_puzzle_headless` holds `_tree_mutex` while it waits for the worker that needs it. Not fixed here.
+- Not measured: time controls longer than 3 s + 0.03 s, where the DAG needs more time per iteration (10.5).
