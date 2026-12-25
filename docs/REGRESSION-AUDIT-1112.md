@@ -23,7 +23,18 @@ openings for every engine). Old GUI-only commits were made UCI-capable with an a
 | dec2025 | `aeef7ef` | 2025-12 | same adapter as `scripts/old_build_uci_adapter.h` |
 | current | `d64e299` | 2026-12 | native UCI (`opti_chess_cli uci`) |
 
-RESULTS_MATCH
+Totals counted from the game files (2026-12-25):
+
+| Build | Games | Score | Elo vs SF1800 [95% CI] |
+|---|---|---|---|
+| current `d64e299` | 150 | 63.7% | +97 [+47, +152] |
+| dec2024 | 150 | 52.0% | +14 [-35, +64] |
+| dec2025 | 150 | 46.0% | -28 [-79, +22] |
+| may2023 | 150 | 40.0% | -70 [-126, -19] |
+| jul2025 | 100 | 30.0% | -147 [-222, -84] |
+
+jul2025: the games of its first round were not saved, only rounds 2 and 3 count. The
+current build is the strongest of the five: no strength regression against the old ones.
 
 ## 2. Puzzle suites (P1395)
 
@@ -173,4 +184,6 @@ Data structures:
 
 ## 6. Not done
 
-NOT_DONE
+- Status of the findings of section 5 on `dddd549`, stability and puzzles measured
+  again, the wait of a move played during the worker drain, and the lost game:
+  `docs/THREATS-2512.md`.
