@@ -598,11 +598,40 @@ void Node::init_node() {
 		return;
 	}
 
-	// Generates and sorts the moves. sort_moves flags every move it sorts:
-	// the separate flag pass is only needed when the moves were already sorted
-	// (it used to run before every sort, flagging each move twice).
-	if (!_board->sort_moves())
+	// Already sorted: the regenerated moves only need their flags
+	if (_board->_sorted_moves) {
 		_board->assign_all_move_flags();
+		return;
+	}
+
+	// Sorting (which also flags the moves) waits for the first reader of the list: about half of
+	// the quiescence nodes are cut before looking at a move. A shared tree sorts at once, the
+	// flagging plays trial moves on the board and other threads read it once published.
+	_moves_unsorted = true;
+	if (g_shared_tree) {
+		_moves_unsorted = false;
+		_board->sort_moves();
+	}
+	else
+		_board->reset_eval(); // side effect of the sort, read by pick_random_child (_adv)
+}
+
+// Sorts the moves init_node left unsorted. Same list as an immediate sort, and the state the
+// evaluation cached on the board since then is kept.
+void Node::sort_pending_moves() {
+	if (!_moves_unsorted)
+		return;
+	NodeLock lk(this);
+	if (!_moves_unsorted)
+		return;
+	const float adv = _board->_adv;
+	const bool advancement = _board->_advancement;
+	const bool displayed_components = _board->_displayed_components;
+	_board->sort_moves();
+	_board->_adv = adv;
+	_board->_advancement = advancement;
+	_board->_displayed_components = displayed_components;
+	_moves_unsorted = false;
 }
 
 // #11 Plan B section 7 - anti-runaway guard. High constant (> any plausible
@@ -999,6 +1028,7 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 	// (concurrent insert/rehash makes even contains() unsafe); the claim
 	// section below re-scans under lock.
 	Move move;
+	sort_pending_moves();
 	if (!g_shared_tree) {
 		move = get_first_unexplored_move(true);
 
@@ -2044,6 +2074,7 @@ static void reset_node_fields(Node* node) {
 	}
 
 	node->_initialized = false;
+	node->_moves_unsorted = false;
 	node->_is_terminal = false;
 	node->_proven = 0;
 	node->_can_explore = true;
@@ -2847,6 +2878,8 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 	}
 
 	int move_index = 0;
+
+	sort_pending_moves();
 
 	// Capture-only local (no shared mutation)
 	Move q_moves[max_moves];
@@ -3892,6 +3925,8 @@ int Node::minimal_quiescence(Evaluator* eval, int depth, double search_alpha, do
 		alpha = stand_pat;
 	}
 
+	sort_pending_moves();
+
 	// Look at every capture
 	for (int i = 0; i < _board->_got_moves; i++) {
 
@@ -4043,6 +4078,7 @@ Node* NodeBuffer::get_first_free_node() {
 	Node* node = &_nodes[index];
 	node->_is_active = true;
 	node->_initialized = false;
+	node->_moves_unsorted = false;
 	node->_fully_explored = false;
 	node->_can_explore = true;
 	node->_is_terminal = false;
