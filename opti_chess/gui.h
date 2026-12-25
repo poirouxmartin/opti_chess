@@ -25,6 +25,7 @@
 #include <condition_variable>
 #include <chrono>
 #include <atomic>
+#include <functional>
 #include <process.h>
 #include "board.h"
 #include "game_tree.h"
@@ -80,7 +81,7 @@ public:
 	int _screen_height = 720;
 
 	// Displayed board
-	Board *_board;
+	Board *_board = nullptr;
 
 	// Should the display be drawn?
 	bool _draw = true;
@@ -556,7 +557,7 @@ public:
 	const Color _dark_gray = { 50, 50, 50, 255 };
 
 	// Node of the exploration tree
-	Node *_root_exploration_node;
+	Node *_root_exploration_node = nullptr;
 
 	// Display of the variations
 	string _exploration_variants = "";
@@ -741,8 +742,10 @@ public:
 	// Starts a GrogrosZero analysis
 	void grogros_analysis(int nodes = -1);
 
-	// Runs a puzzle headlessly with the GUI's parameters, prints live results to cout
-	void run_puzzle_headless(double time_s = 0.1);
+	// Runs a puzzle headlessly with the GUI's parameters, prints live results to cout.
+	// next_frame runs until the search is over and returns false to give up;
+	// default: draw the window (false once it is closed)
+	void run_puzzle_headless(double time_s = 0.1, const std::function<bool()>& next_frame = nullptr);
 
 	// Background computation thread: runs grogros_zero in a tight loop
 	void compute_worker();

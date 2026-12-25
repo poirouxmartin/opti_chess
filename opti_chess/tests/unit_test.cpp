@@ -7822,6 +7822,45 @@ TEST(GuiMovePerf, RecycleAfterLongThinkIsFast) {
 	}
 }
 
+// CTRL-P held _tree_mutex while it waited for the worker, which needs that mutex
+// to search: the puzzle never started and the window stayed in the puzzle loop
+TEST(GuiPuzzle, PuzzleRunSearchesAndReturns) {
+	const PoolSizing prev_sizing = g_shared_pool_sizing;
+	const bool prev_set = g_shared_pool_sizing_set, prev_dag = g_tt_node_dag, prev_tt = g_tt_main_search, prev_abort = g_search_abort;
+	g_shared_pool_sizing.board_length = 50000;
+	g_shared_pool_sizing.node_length = 50000;
+	g_shared_pool_sizing.tt_length = 50000;
+	g_shared_pool_sizing_set = true;
+	// Never deleted: its worker thread runs until the process ends
+	GUI* const gui = new GUI();
+	// Own thread = own (small) arenas: the ones of the other tests are left alone
+	std::thread ui([gui] {
+		gui->init_buffers();
+		Board start;
+		start.from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+		ASSERT_TRUE(gui->install_position(start));
+		for (const bool dag : { false, true }) {
+			gui->_tt_node_dag = dag;
+			bool gave_up = false;
+			const auto t0 = std::chrono::steady_clock::now();
+			gui->run_puzzle_headless(0.1, [&] {
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				gave_up = std::chrono::steady_clock::now() - t0 > std::chrono::seconds(10);
+				return !gave_up;
+			});
+			EXPECT_FALSE(gave_up) << (dag ? "dag" : "tree") << ": the search did not end";
+			EXPECT_GT((int)gui->_root_exploration_node->_iterations, 0) << (dag ? "dag" : "tree");
+			EXPECT_FALSE(gui->_root_exploration_node->get_most_explored_child_move().is_null_move()) << (dag ? "dag" : "tree");
+		}
+	});
+	ui.join();
+	g_shared_pool_sizing = prev_sizing;
+	g_shared_pool_sizing_set = prev_set;
+	g_tt_node_dag = prev_dag;
+	g_tt_main_search = prev_tt;
+	g_search_abort = prev_abort;
+}
+
 TEST(Puzzle, TempAutopsy16) {
     static Evaluator evaluator;
     const char* fen = "r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2b1/PqP3PP/7K w - - 0 25";
