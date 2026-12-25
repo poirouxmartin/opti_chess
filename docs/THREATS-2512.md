@@ -1,7 +1,8 @@
 # Missed threats, stability and old findings, 2026-12-25
 
 Branch `dev/poiroux/threats-2512`, from main `dddd549`. Follow-up of
-`docs/REGRESSION-AUDIT-1112.md`. Nothing here changes the default evaluation or search.
+`docs/REGRESSION-AUDIT-1112.md`. Variant B of section 3 is the default evaluation since the end of 2026-12-25
+(Martin approved it); the search is unchanged.
 
 ## 1. The lost game (P1400)
 
@@ -82,7 +83,21 @@ each against Stockfish would be needed to see 30 Elo.
 
 Recommendation: adopt variant B (no loss anywhere, one red checksum to capture again), then
 rework the king term as a separate measured change.
-The defaults stay as they are: the evaluation is frozen until Martin decides.
+Adopted by Martin on 2026-12-25: variant B is the default, "Current" in the tables above is the
+former evaluation. `EvalIdentity.FullEvaluationGolden` is captured again (`b375602ab4cc4336`) and
+the bench signature becomes `3384bac55740e95b`. The former weights still give the former values
+(`bd5117c5586eaf3b`, `05621b5e60302572`), so nothing else changed:
+
+```
+OPTI_PP_MID=1.0
+OPTI_EVAL_WEIGHTS=trapped_pieces=0.55,queen_safety=0.7,long_term_piece_mobility=0.2,short_term_piece_mobility=0.05,weak_squares=0.25,open_files=1,square_controls=0.2,alignments=0.7,attacks=0.5
+```
+
+`Puzzle.DisplayRepetitionCut` turned red with these weights, for a pool of 30000 nodes only (20000,
+40000, 60000, 100000, 200000 and 500000 pass). Its pool was already full before the step where it
+fills it, and the played move changed by the 50% rule of `docs/ROOT-CHOICE.md`: Qd3 (value 100) went
+from 559 to 733 visits against 1347 for Qe1 (value 56). The test now starts from a pool with free
+room, with the same checks; it passes with the former and the new weights.
 
 ## 4. Unstable thinking (P1394)
 

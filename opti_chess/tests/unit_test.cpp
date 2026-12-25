@@ -8390,7 +8390,8 @@ TEST(Evaluation, WeightOverrides) {
 }
 
 // Golden checksum of the full static evaluation (value, uncertainty, winnability, average
-// score) and of the sorted move order over fixed-seed random playouts, captured on ed1dfe8.
+// score) and of the sorted move order over fixed-seed random playouts, captured again on
+// 2026-12-25 with the refitted weights (docs/THREATS-2512.md, section 3).
 // Guards the speed-only refactors of the evaluation, move generation and ordering: a pure
 // optimisation keeps it. An intentional evaluation change re-captures it (say so in the commit).
 TEST(EvalIdentity, FullEvaluationGolden) {
@@ -8443,7 +8444,7 @@ TEST(EvalIdentity, FullEvaluationGolden) {
     }
     cout << "  EvalIdentity: positions=" << positions << " checksum=" << std::hex << h << std::dec << endl;
     EXPECT_EQ(positions, 19627);
-    EXPECT_EQ(h, 0xbd5117c5586eaf3bULL);
+    EXPECT_EQ(h, 0xb375602ab4cc4336ULL);
 }
 
 // Golden checksum of the move lists: order out of get_moves (std::sort is unstable, so the sorted

@@ -19,7 +19,7 @@ public:
 
 	// Evaluation parameters
 
-	// Heuristic coefficients
+	// Heuristic coefficients. Refitted on 2026-12-25 (docs/THREATS-2512.md, section 3)
 	float _piece_value = 1.0f;
 	float _piece_mobility = 0.0f; // Redundant
 	float _piece_positioning = 0.05f;
@@ -29,13 +29,13 @@ public:
 	float _player_trait = 37.0f;
 	float _king_safety = 1.0f;
 	float _pawn_structure = 0.2f;
-	float _attacks = 0.5f;
+	float _attacks = 0.6f;
 	float _kings_opposition = 50.0f;
 	float _push = 1.0f;
-	float _open_files = 1.0f;
-	float _square_controls = 0.2f;
+	float _open_files = 0.0f;
+	float _square_controls = 0.0f;
 	float _space_advantage = 1.0f;
-	float _alignments = 0.7f;
+	float _alignments = 0.9f;
 	float _piece_activity = 0.35f;
 	float _fianchetto = 0.75f;
 	float _pawn_push_threats = 0.15f;
@@ -43,13 +43,13 @@ public:
 	float _king_centralization = 3.5f;
 	float _rook_activity = 0.06f;
 	float _bishop_pawns = 1.5f;
-	float _weak_squares = 0.25f;
+	float _weak_squares = 0.0f;
 	float _bishop_activity = 2.0f;
-	float _trapped_pieces = 0.55f;
+	float _trapped_pieces = 0.1f;
 	float _knight_activity = 0.5f;
-	float _short_term_piece_mobility = 0.05f;
-	float _long_term_piece_mobility = 0.20f;
-	float _queen_safety = 0.7f;
+	float _short_term_piece_mobility = 0.2f;
+	float _long_term_piece_mobility = 0.05f;
+	float _queen_safety = 0.1f;
 
 	// Piece values in the opening (pawn, knight, bishop, rook, queen, king), in an open position
 	int _pieces_value_begin_open[6] = { 100, 415, 430, 610, 1185, 0 };

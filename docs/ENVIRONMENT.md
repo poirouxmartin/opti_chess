@@ -52,7 +52,7 @@ Conventions:
 | `OPTI_KS_MATE2` | `eval_king.cpp` | `0.5` | Same, with two mating moves. |
 | `OPTI_KS_SINGLE` | `eval_king.cpp` | `0.7` | Factor on a lone checking idea (no mate) when the defender is to move. |
 | `OPTI_EVAL_WEIGHTS` | `evaluation.cpp` | unset | `name=value,...`: overrides the default term weights of `Evaluator` (`king_safety=0.55,trapped_pieces=0.1`). Unknown names are ignored. Measured set: `docs/THREATS-2512.md`. |
-| `OPTI_PP_MID` | `eval_pawn.cpp` | `1.0` (no effect) | Factor on the passer sub-component at the start of the game, rising linearly to 1 at `OPTI_PP_MID_END`. |
+| `OPTI_PP_MID` | `eval_pawn.cpp` | `0.1` (`1.0` = no effect) | Factor on the passer sub-component at the start of the game, rising linearly to 1 at `OPTI_PP_MID_END`. |
 | `OPTI_PP_MID_END` | `eval_pawn.cpp` | `0.8` | Game progress (0 to 1) from which `OPTI_PP_MID` no longer acts. |
 | `OPTI_PP_CAND` | `eval_pawn.cpp` | `1.0` | Factor on candidate passers (local majority). |
 | `OPTI_PP_CANDPOT` | `eval_pawn.cpp` | `0.2` | Threat floor of live candidates, as a fraction of the next-rank passer value. |
