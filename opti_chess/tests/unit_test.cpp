@@ -7525,8 +7525,12 @@ TEST(Puzzle, DisplayRepetitionCut) {
     static Evaluator evaluator;
     // The saturation check below is about refining a full arena: no pruning
     struct NoPrune { bool saved = g_arena_pruning; NoPrune() { g_arena_pruning = false; } ~NoPrune() { g_arena_pruning = saved; } } no_prune;
-    monte_node_buffer.init(30000, false);
-    monte_board_buffer.init(30000, false);
+    // Roomy arena: init() is a no-op on the one an earlier test left, and 30000 nodes were
+    // full long before the saturation step below
+    monte_node_buffer.remove();
+    monte_board_buffer.remove();
+    monte_node_buffer.init(200000, false);
+    monte_board_buffer.init(200000, false);
     monte_node_buffer.reset();
     monte_board_buffer.reset();
     node_map.clear();
@@ -7569,14 +7573,13 @@ TEST(Puzzle, DisplayRepetitionCut) {
             << "threefold root shows the draw, dag=" << dag;
         root_board->_positions_history[root_board->_zobrist_key] = 1; // restore for search phases
     }
-    // Verdict stability across a saturation boundary (drain-simulated so it
-    // holds on any arena size: init() is a no-op when an earlier test
-    // already sized the pools).
+    // Verdict stability across a saturation boundary (drain-simulated)
     g_tt_node_dag = false;
     root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 3000, 10);
     const Move most_roomy = root->get_most_explored_child_move();
     const Move best_roomy = root->get_best_score_move(0.005, 5.0);
     const int deep_roomy = root->_deep_evaluation._value;
+    ASSERT_FALSE(monte_board_buffer.is_full() || monte_node_buffer.is_full()) << "no boundary to cross";
     std::vector<int> saved_boards, saved_nodes;
     int bi = 0;
     while ((bi = monte_board_buffer.get_first_free_index()) != -1) saved_boards.push_back(bi);
