@@ -1312,82 +1312,25 @@ void Board::assign_move_flags(Move* move, const CheckTargets* targets) {
 	// make_move below (the enemy king square comes from its bitboard, never stale)
 	if (const uint64_t enemy_king = _bitboards[_player ? b_king : w_king];
 		enemy_king && !(targets ? move_may_give_check(*move, *targets) : move_may_give_check(*move, static_cast<int>(_tzcnt_u64(enemy_king))))) {
-		// The trial make_move resets the cached game advancement (reset_eval) and the restore
-		// below does not undo it; sort_moves reads _adv right after, so keep that side effect
+		// Flagging a move resets the cached game advancement (reset_eval); sort_moves reads _adv
+		// right after, so keep that side effect
 		reset_eval();
 		move->set_flag(FLAGS_EVALUATED);
 		return;
 	}
 
-	// Evaluate on a copy using save/restore (cheaper than Board copy)
-	uint8_t saved_array[8][8];
-	memcpy(saved_array, _array, sizeof(saved_array));
-	const bool saved_player = _player;
-	const Pos saved_wk = _white_king_pos;
-	const Pos saved_bk = _black_king_pos;
-	const CastlingRights saved_castling = _castling_rights;
-	const int saved_ep = _en_passant_col;
-	const int saved_half = _half_moves_count;
-	const int saved_moves_count = _moves_count;
-	const int8_t saved_got_moves = _got_moves;
-	const bool saved_player_in_check = _player_in_check;
-	const bool saved_game_over_checked = _game_over_checked;
-	const int saved_game_over_value = _game_over_value;
-	uint64_t saved_bitboards[sizeof(_bitboards) / sizeof(uint64_t)];
-	memcpy(saved_bitboards, _bitboards, sizeof(saved_bitboards));
-	uint64_t saved_occupancies[sizeof(_occupancies) / sizeof(uint64_t)];
-	memcpy(saved_occupancies, _occupancies, sizeof(saved_occupancies));
-	const bool saved_sorted_moves = _sorted_moves;
-	const uint64_t saved_zobrist_key = _zobrist_key;
+	// Play the move on a scratch board: this board keeps its position and its move list as they are
+	static thread_local Board trial;
+	trial.minimal_copy_data(*this);
+	trial.make_move(*move);
+	reset_eval(); // same side effect as above
 
-	make_move(*move);
-
-	// Check and mate detection ├óÔé¼ÔÇØ save results, apply AFTER restore.
-	bool detected_check = false;
-	bool detected_mate = false;
-	if (in_check()) {
-		detected_check = true;
-
-		// Save _moves[] before get_moves() overwrites it (only needed here)
-		Move saved_moves[max_moves];
-		memcpy(saved_moves, _moves, sizeof(saved_moves));
-
-		get_moves();
-		if (_got_moves == 0) {
-			detected_mate = true;
-		}
-
-		// Restore _moves[] after get_moves() corrupted it
-		memcpy(_moves, saved_moves, sizeof(saved_moves));
-	}
-
-	// Restore state
-	memcpy(_array, saved_array, sizeof(saved_array));
-	_player = saved_player;
-	_white_king_pos = saved_wk;
-	_black_king_pos = saved_bk;
-	_castling_rights = saved_castling;
-	_en_passant_col = static_cast<int_fast8_t>(saved_ep);
-	_half_moves_count = static_cast<uint8_t>(saved_half);
-	_moves_count = saved_moves_count;
-	_got_moves = saved_got_moves;
-	_player_in_check = saved_player_in_check;
-	_game_over_checked = saved_game_over_checked;
-	_game_over_value = static_cast<int_fast8_t>(saved_game_over_value);
-	memcpy(_bitboards, saved_bitboards, sizeof(saved_bitboards));
-	memcpy(_occupancies, saved_occupancies, sizeof(saved_occupancies));
-	_sorted_moves = saved_sorted_moves;
-	_zobrist_key = saved_zobrist_key;
-
-	// Apply flags AFTER restore so they go onto the correct move
-	if (detected_check) {
+	if (trial.in_check()) {
 		move->set_flag(IS_CHECK);
+		trial.get_moves();
+		if (trial._got_moves == 0)
+			move->set_flag(IS_MATE);
 	}
-	if (detected_mate) {
-		move->set_flag(IS_MATE);
-	}
-
-
 
 	// Game result
 	//move->set_result(static_cast<uint8_t>(b._game_over_value));
