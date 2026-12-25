@@ -7822,6 +7822,76 @@ TEST(GuiMovePerf, RecycleAfterLongThinkIsFast) {
 	}
 }
 
+// A second move played while the worker still frees the subtrees of the first one
+// waited for the whole job (2.3 s after 60000 iterations): the drain must stop when
+// asked, and the next one must finish it without losing a slot
+TEST(GuiMovePerf, DrainStopsForTheNextMove) {
+	static Evaluator evaluator;
+	const PoolSizing ps = compute_pool_sizing();
+	if (!monte_board_buffer._init) monte_board_buffer.init(ps.board_length);
+	if (!monte_node_buffer._init) monte_node_buffer.init(ps.node_length);
+	for (const bool dag : { false, true }) {
+		monte_board_buffer.reset(); monte_node_buffer.reset();
+		transposition_table.clear(); node_map.clear();
+		g_buffers_full_logged = false; g_tt_main_search = false; g_tt_node_dag = dag;
+		g_search_abort.store(false, std::memory_order_release);
+		g_search_deadline.store((clock_t)0, std::memory_order_release);
+		Board b;
+		b.from_fen("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 8");
+		Board* root_board = monte_board_buffer.get_first_free_board();
+		root_board->copy_data(b, false, true);
+		root_board->_is_active = true;
+		Node* root = monte_node_buffer.get_first_free_node();
+		root->reset(false);
+		root->_board = root_board;
+		root->_is_active = true;
+		root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 5000, 10);
+		DeferredFree deferred;
+		auto play = [&] {
+			const Move played = root->get_most_explored_child_move();
+			deferred.detach_children(root, &played);
+			Node* const next_root = root->_children[played]._node;
+			root->reset(false);
+			next_root->_parent_count--;
+			recycle_detached_node(root);
+			root = next_root;
+			transposition_table.clear(); node_map.clear();
+		};
+		play();
+		std::atomic<bool> running{ false };
+		const size_t free_before = monte_node_buffer._free_indices.size();
+		EXPECT_FALSE(deferred.drain(root, &running)) << (dag ? "dag" : "tree") << ": stopped at once";
+		EXPECT_LT(monte_node_buffer._free_indices.size() - free_before, (size_t)256) << (dag ? "dag" : "tree");
+		EXPECT_FALSE(deferred.empty());
+		// The second move detaches its own subtrees while the first ones are still there
+		play();
+		running = true;
+		EXPECT_TRUE(deferred.drain(root, &running)) << (dag ? "dag" : "tree");
+		EXPECT_TRUE(deferred.empty());
+		// What is left is exactly the live tree, and it can still be searched
+		std::unordered_set<Node*> live{ root };
+		std::vector<Node*> stack{ root };
+		while (!stack.empty()) {
+			Node* const n = stack.back(); stack.pop_back();
+			for (auto const& [m, link] : n->_children)
+				if (link._node != nullptr && live.insert(link._node).second) stack.push_back(link._node);
+		}
+		for (Node* n : live) EXPECT_TRUE(n->_is_active);
+		EXPECT_EQ(monte_node_buffer._length - (int)monte_node_buffer._free_indices.size(), (int)live.size()) << (dag ? "dag" : "tree");
+		root->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 500, 10);
+		EXPECT_FALSE(root->get_most_explored_child_move().is_null_move());
+		deferred.detach_children(root, nullptr);
+		root->reset(false);
+		root->_is_active = true;
+		EXPECT_TRUE(deferred.drain(root));
+		recycle_detached_node(root);
+		EXPECT_EQ((int)monte_node_buffer._free_indices.size(), monte_node_buffer._length) << (dag ? "dag" : "tree");
+		EXPECT_EQ((int)monte_board_buffer._free_indices.size(), monte_board_buffer._length) << (dag ? "dag" : "tree");
+	}
+	monte_board_buffer.reset(); monte_node_buffer.reset();
+	g_tt_node_dag = false;
+}
+
 // CTRL-P held _tree_mutex while it waited for the worker, which needs that mutex
 // to search: the puzzle never started and the window stayed in the puzzle loop
 TEST(GuiPuzzle, PuzzleRunSearchesAndReturns) {

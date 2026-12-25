@@ -2056,6 +2056,8 @@ void recycle_detached_node(Node* node) {
 
 // Resets a single node's own fields (non-recursive part).
 static int free_unreachable_nodes(Node* root);
+static void collect_unreachable_nodes(Node* root, std::vector<Node*>& out);
+static void free_unreachable_node(Node* node);
 
 void DeferredFree::detach_children(Node* parent, const Move* keep) {
 	for (auto const& [m, link] : parent->_children) {
@@ -2070,18 +2072,31 @@ void DeferredFree::detach_children(Node* parent, const Move* keep) {
 	}
 }
 
-size_t DeferredFree::drain(Node* live_root) {
-	const size_t n = pending.size();
-	for (Node* child : pending) {
-		child->reset(true);
-		recycle_detached_node(child);
+bool DeferredFree::drain(Node* live_root, const std::atomic<bool>* running) {
+	const bool sweep = !g_shared_tree && live_root != nullptr;
+	while (true) {
+		// Left by a stopped drain: nothing was allocated since, the list still holds
+		while (!dead.empty()) {
+			if (running != nullptr && dead.size() % 256 == 0 && !running->load(std::memory_order_acquire))
+				return false;
+			free_unreachable_node(dead.back());
+			dead.pop_back();
+		}
+		if (pending.empty())
+			return true;
+		// One sweep for all the subtrees: walking them one by one cost several
+		// times more, and left the cycles that span two of them
+		const Node* const base = monte_node_buffer._nodes;
+		for (Node* child : pending) {
+			if (sweep && child >= base && child < base + monte_node_buffer._length)
+				continue;
+			child->reset(true); // other arena: the sweep does not see it
+			recycle_detached_node(child);
+		}
+		pending.clear();
+		if (sweep)
+			collect_unreachable_nodes(live_root, dead);
 	}
-	pending.clear();
-	// One subtree at a time leaves the DAG cycles that span several of them
-	// (their parent counts never reach 0): sweep what the live tree no longer reaches
-	if (n > 0 && g_tt_node_dag && !g_shared_tree && live_root != nullptr)
-		free_unreachable_nodes(live_root);
-	return n;
 }
 
 static void reset_node_fields(Node* node) {
@@ -2178,9 +2193,9 @@ static int collapse_light_subtrees(Node* root, int min_iterations) {
 	return freed;
 }
 
-// Frees every active node of this thread's node arena that `root` no longer
-// reaches (cycles of detached DAG subtrees). Returns the number freed.
-static int free_unreachable_nodes(Node* root) {
+// Lists every active node of this thread's node arena that `root` no longer
+// reaches (detached subtrees, cycles included).
+static void collect_unreachable_nodes(Node* root, std::vector<Node*>& out) {
 	Node* const base = monte_node_buffer._nodes;
 	const int length = monte_node_buffer._length;
 	auto slot = [&](const Node* p) -> int { return (p >= base && p < base + length) ? (int)(p - base) : -1; };
@@ -2188,33 +2203,41 @@ static int free_unreachable_nodes(Node* root) {
 	mark.assign(length, 0);
 	if (slot(root) >= 0) mark[slot(root)] = 1;
 	std::vector<Node*> stack{ root };
+	std::unordered_set<Node*> foreign; // live nodes of another arena: walked too
 	while (!stack.empty()) {
 		Node* p = stack.back();
 		stack.pop_back();
 		for (auto const& [m, link] : p->_children) {
 			Node* c = link._node;
-			const int s = c != nullptr ? slot(c) : -1;
-			if (s < 0 || mark[s] || !c->_is_active) continue;
-			mark[s] = 1;
+			if (c == nullptr || !c->_is_active) continue;
+			const int s = slot(c);
+			if (s < 0 ? !foreign.insert(c).second : mark[s] != 0) continue;
+			if (s >= 0) mark[s] = 1;
 			stack.push_back(c);
 		}
 	}
-	std::vector<Node*> unreachable;
 	for (int s = 0; s < length; s++) {
 		Node* x = base + s;
 		if (!mark[s] && x->_is_active && x->_buffer_index >= 0)
-			unreachable.push_back(x);
+			out.push_back(x);
 	}
-	// Their edges die with them: a reachable child keeps an exact parent count
-	for (Node* x : unreachable) {
-		for (auto const& [m, link] : x->_children)
-			if (link._node != nullptr && link._node->_is_active) link._node->_parent_count--;
-		x->_children.clear();
-	}
-	for (Node* x : unreachable) {
-		reset_node_fields(x);
-		recycle_detached_node(x);
-	}
+}
+
+// Frees one node of that list. Its edges die with it: a child still reachable
+// keeps an exact parent count, a child already freed is inactive.
+static void free_unreachable_node(Node* node) {
+	for (auto const& [m, link] : node->_children)
+		if (link._node != nullptr && link._node->_is_active) link._node->_parent_count--;
+	node->_children.clear();
+	reset_node_fields(node);
+	recycle_detached_node(node);
+}
+
+static int free_unreachable_nodes(Node* root) {
+	std::vector<Node*> unreachable;
+	collect_unreachable_nodes(root, unreachable);
+	for (Node* x : unreachable)
+		free_unreachable_node(x);
 	return (int)unreachable.size();
 }
 
