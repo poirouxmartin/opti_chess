@@ -915,6 +915,7 @@ int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap
 
 	const uint8_t num_moves = b._got_moves;
 	Board& t = eval_scratch_board(2);
+	const CheckTargets targets = b.check_targets(color, king_sq);
 
 	for (uint8_t i = 0; i < num_moves; i++) {
 		
@@ -922,7 +923,7 @@ int Board::get_checks_value(const SquareMap* /*white_controls*/, const SquareMap
 		const Move& move = b._moves[i];
 
 		// A move that does not give check changes no counter below: skip make_move and in_check
-		if (!b.move_may_give_check(move, king_sq))
+		if (!b.move_may_give_check(move, targets))
 			continue;
 
 

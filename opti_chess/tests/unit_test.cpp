@@ -7942,9 +7942,13 @@ static void check_may_give_check_tree(Board& board, int depth, int fen_index, in
     // Square of the king of the side NOT to move (the king that can be checked)
     const int ksq = board._player ? board._black_king_pos.row * 8 + board._black_king_pos.col
                                   : board._white_king_pos.row * 8 + board._white_king_pos.col;
+    const CheckTargets targets = board.check_targets(board._player, ksq);
 
     for (int i = 0; i < board._got_moves; i++) {
         const Move m = board._moves[i];
+        // The per-position targets give the same answer as the full test of the move
+        EXPECT_EQ(board.move_may_give_check(m, targets), board.move_may_give_check(m, ksq))
+            << "FEN index " << fen_index << ": move " << board.move_label(m) << " in " << board.to_fen();
         Board child;
         child.minimal_copy_data(board);
         child.make_move(m);
@@ -8353,6 +8357,81 @@ TEST(EvalIdentity, FullEvaluationGolden) {
     cout << "  EvalIdentity: positions=" << positions << " checksum=" << std::hex << h << std::dec << endl;
     EXPECT_EQ(positions, 19627);
     EXPECT_EQ(h, 0xbd5117c5586eaf3bULL);
+}
+
+// Golden checksum of the move lists: order out of get_moves (std::sort is unstable, so the sorted
+// order depends on it), check state, capture / promotion / check / mate flags and sorted order, for
+// both sides of fixed-seed random playouts, captured on 74ea279. Guards the speed-only refactors of
+// move generation and ordering; the evaluation goldens do not see the flags.
+TEST(MoveGenIdentity, OrderAndFlagsGolden) {
+    static const char* starts[] = {
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+        "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+        "n1n5/PPPk4/8/8/8/8/4Kppp/5N1N b - - 0 1",
+        "rnbqkbn1/ppppp3/6p1/3KPp1r/8/7p/PPPP1PPP/RNBQ1BNR w q f6 0 7",
+        "8/8/n1p1kp2/PpP1p2p/2K1p1pP/4P3/2P2PP1/6B1 w - b6 0 39",
+        "r3k3/p1p2pp1/2p5/1p2P3/1qPK4/7r/PP1PR3/R1BQ4 b q - 0 22",
+        "R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1 w - - 0 1", // 218 moves: the list is cut at max_moves
+        "3q1k2/1P1P4/8/8/3BR3/3N4/8/3RK2R w K - 0 1", // discovered, castling and promotion checks
+    };
+    uint64_t h = 1469598103934665603ULL;
+    auto mix = [&](int64_t v) { h ^= static_cast<uint64_t>(v); h *= 1099511628211ULL; };
+    uint64_t rng = 0x9E3779B97F4A7C15ULL;
+    auto next = [&]() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; };
+    int positions = 0, checks = 0, mates = 0, full_lists = 0;
+
+    auto mix_moves = [&](const Board& b) {
+        mix(b._got_moves);
+        mix(b._player_in_check);
+        for (int m = 0; m < b._got_moves; m++) {
+            const Move& mv = b._moves[m];
+            mix(mv.start_row * 4096 + mv.start_col * 512 + mv.end_row * 64 + mv.end_col * 8 + mv.get_promo_piece());
+            mix(mv.flags);
+        }
+        full_lists += b._got_moves == max_moves;
+    };
+
+    for (const char* fen : starts) {
+        for (int game = 0; game < 30; game++) {
+            Board b;
+            b.from_fen(fen);
+            Board waiting(b);
+            waiting._player = !b._player;
+            ASSERT_FALSE(waiting.in_check()) << "illegal start, the king could be captured: " << fen;
+            for (int ply = 0; ply < 80; ply++) {
+                // The other side first, on a copy, when the mover is not in check (as the evaluation does)
+                Board other;
+                other.copy_data(b, false, false);
+                if (!other.in_check()) {
+                    other._player = !other._player;
+                    other._en_passant_col = -1;
+                    other.get_moves();
+                    mix_moves(other);
+                }
+                b.get_moves();
+                mix_moves(b);
+                if (b._got_moves == 0)
+                    break;
+                b.sort_moves();
+                mix_moves(b);
+                positions++;
+                for (int m = 0; m < b._got_moves; m++) {
+                    checks += b._moves[m].is_check();
+                    mates += b._moves[m].is_checkmate();
+                }
+                const Move mv = b._moves[next() % b._got_moves];
+                b.make_move(mv);
+            }
+        }
+    }
+    cout << "  MoveGenIdentity: positions=" << positions << " checks=" << checks << " mates=" << mates
+        << " full=" << full_lists << " checksum=" << std::hex << h << std::dec << endl;
+    EXPECT_GT(checks, 1000);
+    EXPECT_GT(mates, 10);
+    EXPECT_GT(full_lists, 0);
+    EXPECT_EQ(h, 0xc8eec1b85bbf64a3ULL);
 }
 
 // Golden checksum of the raw values of the evaluation terms rewritten on bitboards

@@ -433,54 +433,6 @@ inline bool is_straight(Direction d) {
 	return is_vertical(d) || is_horizontal(d);
 }
 
-// Is the square pinned, and in which direction?
-struct PinnedSquare {
-	bool pinned = false;
-	Direction dir;
-};
-
-// Table of the pins of the position
-struct PinsMap {
-	PinnedSquare pins[8][8];
-
-	// Aligned display
-	void print() const {
-		cout << "Pins map : " << endl;
-		for (int row = 7; row >= 0; row--) {
-			for (int col = 0; col < 8; col++) {
-				cout << setw(3) << pins[row][col].pinned << " ";
-			}
-			cout << endl;
-		}
-		cout << endl;
-	}
-};
-
-// Are the directions aligned?
-inline bool is_aligned(int d_row, int d_col, Direction dir) {
-	return (d_row * dir.d_col == d_col * dir.d_row);
-}
-
-// Base layout of the squares around the king
-// 0   1   2   3   4
-// 5   6   7   8   9
-// 10  11  12  13  14
-
-// A 16-bit integer stores the controls around the king
-inline uint16_t control_bit(int8_t rel_row, int8_t rel_col) {
-	return 1u << ((rel_row + 1) * 5 + (rel_col + 2));
-}
-
-// Returns whether a square around the king is controlled
-inline bool is_controlled_around_king(uint16_t controls, int8_t rel_row, int8_t rel_col) {
-	return (controls & control_bit(rel_row, rel_col)) != 0;
-}
-
-// row and col must be in [0,7]
-inline bool is_in_interpose_mask(uint64_t interpose_mask, uint8_t row, uint8_t col) {
-	return (interpose_mask & (1ULL << (row * 8 + col))) != 0;
-}
-
 inline constexpr bool on_board(int row, int col) noexcept {
 	return static_cast<unsigned>(row | col) < 8;
 }
@@ -531,6 +483,18 @@ inline int pop_lsb(uint64_t& bb) noexcept {
 	bb &= bb - 1;
 	return sq;
 }
+
+// What a move must do to check the king on king_sq, computed once per position for all the moves of
+// one side (Board::check_targets)
+struct CheckTargets {
+	// Squares from which a piece of each type (1..6 = pawn..king) attacks the king
+	uint64_t direct[7] = {};
+	// Pieces of the mover that may uncover a check by leaving their square
+	uint64_t discoverers = 0;
+	int king_sq = 0;
+	// The mover already attacks the king (illegal position): the squares above are not enough
+	bool already_attacked = false;
+};
 
 // Every square a piece standing on sq could attack on some board: queen lines plus knight jumps (movegen.cpp)
 uint64_t square_reach_mask(int sq) noexcept;
@@ -744,29 +708,27 @@ public:
 	// Adds a move to the move list
 	bool add_move(const Move move, uint8_t& iterator, const uint8_t piece) noexcept;
 
-	// Adds every king move, accounting for the controls and the castling rights
-	bool add_king_moves(const bool player, const Pos king_pos, const uint16_t controls_around_king, uint8_t &iterator, const bool kingside_castle_check, const bool queenside_castle_check) noexcept;
+	// Adds every king move, accounting for the attacked squares and the castling rights
+	void add_king_moves(bool player, int king_sq, uint64_t attacked, uint8_t &iterator, bool kingside, bool queenside) noexcept;
 
-	// Adds the moves of a pawn, accounting for the pins and the checks
-	bool add_pawn_moves(const bool player, const uint8_t row, const uint8_t col, uint8_t &iterator, const PinnedSquare &pin, const bool in_check, const uint64_t &interposition_mask) noexcept;
+	// Adds the moves of a pawn, within the squares allowed by the pin and by the check
+	void add_pawn_moves(bool player, int sq, uint8_t &iterator, uint64_t pin_mask, uint64_t check_mask) noexcept;
 
 	// True if capturing en passant from (row, col) to new_col would expose the king along the rank
 	bool en_passant_exposes_king(const bool player, const uint8_t row, const uint8_t col, const int new_col) const noexcept;
 
-	// Adds the moves of a knight, accounting for the pins and the checks
-	bool add_knight_moves(const bool player, const uint8_t row, const uint8_t col, uint8_t &iterator, const PinnedSquare &pin, const bool in_check, const uint64_t& interposition_mask) noexcept;
+	// Adds the moves of a knight onto the allowed squares
+	void add_knight_moves(int sq, uint8_t &iterator, uint64_t allowed) noexcept;
 
-	// Adds the moves of a straight-line piece, accounting for the pins and the checks
-	bool add_rect_moves(const bool player, const uint8_t row, const uint8_t col, uint8_t &iterator, const PinnedSquare &pin, const bool in_check, const uint64_t& interposition_mask) noexcept;
-
-	// Adds the moves of a diagonal piece, accounting for the pins and the checks
-	bool add_diag_moves(const bool player, const uint8_t row, const uint8_t col, uint8_t &iterator, const PinnedSquare &pin, const bool in_check, const uint64_t& interposition_mask) noexcept;
+	// Adds the moves of a slider along one ray (ATTACKS.ray index) onto the allowed squares
+	template <int D>
+	void add_ray_moves(int sq, uint8_t &iterator, uint64_t allowed) noexcept;
 
 	// Returns the list of legal moves
 	bool get_moves() noexcept;
 
-	// Returns the map of the controls around the king of the given player (and the castling squares, if needed)
-	uint16_t get_controls_around_king(Pos king_pos, bool player, bool kingside_castle_check, bool queenside_castle_check) const noexcept;
+	// Squares attacked by the enemy of player, exact inside zone only (sliders see through the king of player)
+	uint64_t get_attacked_squares(bool player, uint64_t zone) const noexcept;
 
 	// Returns one of the pieces controlling the square (if there is more than one)
 	PieceSquare get_square_attacker(Pos square, int* n_attackers) const noexcept;
@@ -774,14 +736,20 @@ public:
 	// Returns a bitboard of the interposition squares between the king and the attacker (including the attacker)
 	uint64_t get_interpose_mask(Pos king_pos, const PieceSquare& attacker) const noexcept;
 
-	// Returns the list of pins for the given player
-	PinsMap get_pins(bool player) const noexcept;
+	// Pinned pieces of the given player; dirs[sq] = pin direction (ATTACKS.ray index), set for those squares only
+	uint64_t get_pins(bool player, int king_sq, uint8_t* dirs) const noexcept;
 
 	// Returns whether there is a check
 	bool in_check(bool update_king_pos = true) noexcept;
 
 	// Conservative filter: false only when the move cannot check the king on king_sq (row * 8 + col)
 	bool move_may_give_check(const Move& move, int king_sq) const noexcept;
+
+	// Same answer, for the moves of the side the targets were computed for
+	bool move_may_give_check(const Move& move, const CheckTargets& targets) const noexcept;
+
+	// Check squares of the moves of one side against the king on king_sq
+	CheckTargets check_targets(bool white_mover, int king_sq) const noexcept;
 
 	// Displays the list of moves
 	void display_moves();
@@ -1097,8 +1065,11 @@ public:
 	// Switches the side to move
 	void switch_trait();
 
-	// Assigns the flags to a given move
-	void assign_move_flags(Move *move);
+	// Assigns the flags to a given move (targets: check squares of the side to move, optional)
+	void assign_move_flags(Move *move, const CheckTargets* targets = nullptr);
+
+	// Check squares of the side to move against the enemy king
+	CheckTargets own_check_targets() const noexcept;
 
 	// Resets the bitboards to 0
 	void reset_bitboards();

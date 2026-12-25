@@ -6,9 +6,10 @@
 //    _player_in_check. Moves are legal by construction (no make-and-test).
 //  - get_pins(): pinned pieces with their pin direction. get_square_attacker(): attackers of the
 //    king square. get_interpose_mask(): squares that block a single check.
-//    get_controls_around_king(): enemy control map around the king (king moves, castling).
-//  - add_pawn_moves / add_knight_moves / add_rect_moves / add_diag_moves / add_king_moves take
-//    the pin and the interposition mask. en_passant_exposes_king() covers the en passant pin case.
+//    get_attacked_squares(): enemy attacks around the king (king moves, castling).
+//  - add_pawn_moves / add_knight_moves / add_ray_moves take the squares allowed by the pin and by
+//    the check. en_passant_exposes_king() covers the en passant pin case.
+//  - The moves come out in a fixed order: sort_moves is not stable, so the search depends on it.
 //  - Attack tables (AttackTables in attacks.h) are constexpr; sliders use
 //    classical rays, not magic bitboards. Square index = row * 8 + col, row 0 = rank 1.
 //  - add_move() drops moves beyond max_moves = 100 (board.h).
@@ -60,187 +61,83 @@ inline bool Board::add_move(const Move move, uint8_t &iterator, const uint8_t /*
 	return true;
 }
 
-// Adds every king move, accounting for controlled squares and castling
-inline bool Board::add_king_moves(const bool player, const Pos king_pos, const uint16_t controls_around_king, uint8_t& iterator, const bool kingside_castle_check, const bool queenside_castle_check) noexcept {
+// Adds every king move onto a square the enemy does not attack, then castling. Emission order:
+// all_directions, kingside, queenside (the sort is unstable: the order out of get_moves matters)
+inline void Board::add_king_moves(const bool player, const int king_sq, const uint64_t attacked, uint8_t& iterator, const bool kingside, const bool queenside) noexcept {
+	constexpr int steps[8] = { -9, -7, 7, 9, -8, -1, 1, 8 };	// all_directions as square offsets
+	const uint8_t row = static_cast<uint8_t>(king_sq >> 3);
+	const uint8_t col = king_sq & 7;
+	const uint8_t piece = static_cast<uint8_t>(player ? w_king : b_king);
 
-	// Piece
-	const uint8_t piece = static_cast<uint8_t>(_player ? w_king : b_king);
-	const uint8_t row = king_pos.row;
-	const uint8_t col = king_pos.col;
-
-	// All the ordinary king moves
-	for (uint8_t m = 0; m < 8; m++) {
-
-		// Direction
-		const int8_t new_row = row + all_directions[m][0];
-		if (!is_in_fast(new_row, 0, 7))
-			continue;
-
-		const int8_t new_col = col + all_directions[m][1];
-		if (!is_in_fast(new_col, 0, 7))
-			continue;
-
-		// If the square is not controlled
-		if (!is_controlled_around_king(controls_around_king, all_directions[m][0], all_directions[m][1])) {
-			!is_ally(_array[new_row][new_col], player) && add_move(Move(row, col, new_row, new_col), iterator, piece);
+	if (const uint64_t targets = ATTACKS.king[king_sq] & ~_occupancies[!player] & ~attacked) {
+		for (const int step : steps) {
+			const int to = (king_sq + step) & 63;
+			if ((targets >> to) & 1)
+				add_move(Move(row, col, static_cast<uint8_t>(to >> 3), to & 7), iterator, piece);
 		}
 	}
 
-	// Roques
-
-	// Kingside castling
-	if (kingside_castle_check) {
-		if ((!is_controlled_around_king(controls_around_king, 0, 0) && !is_controlled_around_king(controls_around_king, 0, 1) && !is_controlled_around_king(controls_around_king, 0, 2)) && _array[row][col + 1] == none && _array[row][col + 2] == none)
-			add_move(Move(row, col, row, col + 2), iterator, piece);
-	}
-
-	// Queenside castling
-	if (queenside_castle_check) {
-		if ((!is_controlled_around_king(controls_around_king, 0, 0) && !is_controlled_around_king(controls_around_king, 0, -1) && !is_controlled_around_king(controls_around_king, 0, -2)) && _array[row][col - 1] == none && _array[row][col - 2] == none && _array[row][col - 3] == none)
-			add_move(Move(row, col, row, col - 2), iterator, piece);
-	}
-
-	return true;
+	// The king neither starts, crosses nor lands on an attacked square; the squares up to the rook are free
+	if (kingside && !(attacked & (7ULL << king_sq)) && !(_occupancies[2] & (6ULL << king_sq)))
+		add_move(Move(row, col, row, col + 2), iterator, piece);
+	if (queenside && !(attacked & (7ULL << (king_sq - 2))) && !(_occupancies[2] & (7ULL << (king_sq - 3))))
+		add_move(Move(row, col, row, col - 2), iterator, piece);
 }
 
-// Adds the moves of a pawn, accounting for pins and checks
-inline bool Board::add_pawn_moves(const bool player, const uint8_t row, const uint8_t col, uint8_t& iterator, const PinnedSquare& pin, const bool in_check, const uint64_t& interposition_mask) noexcept {
-
-	// Piece
+// Adds the moves of a pawn: pushes, capture to the left, capture to the right.
+// pin_mask: squares the pin allows; check_mask: squares answering a check (all of them otherwise)
+inline void Board::add_pawn_moves(const bool player, const int sq, uint8_t& iterator, const uint64_t pin_mask, const uint64_t check_mask) noexcept {
 	const uint8_t piece = static_cast<uint8_t>(player ? w_pawn : b_pawn);
-	const int8_t direction = player ? 1 : -1;
+	const uint8_t row = static_cast<uint8_t>(sq >> 3);
+	const uint8_t col = sq & 7;
+	const int up = player ? 8 : -8;
+	const int ahead = sq + up;
+	if (ahead < 0 || ahead > 63)
+		return;
+	const uint8_t new_row = static_cast<uint8_t>(ahead >> 3);
+	const bool promotion = new_row == (player ? 7 : 0);
+	const uint64_t allowed = pin_mask & check_mask;
 
-	// A horizontally pinned pawn cannot move
-	if (pin.pinned && pin.dir.d_row == 0 && pin.dir.d_col != 0)
-		return true;
-
-	// Pushes, when the pawn is unpinned or pinned vertically
-	if (!pin.pinned || (pin.dir.d_row != 0 && pin.dir.d_col == 0)) {
-
-		// Push by 1
-		int new_row = row + direction;
-		if (!is_in(new_row, 0, 7))
-			return true;
-
-		// If there is no piece ahead
-		if (_array[new_row][col] == none) {
-
-			// Promotion: generate all 4 under/over promotions
-			if (new_row == (player ? 7 : 0)) {
-				for (uint8_t pp = PROMO_QUEEN; pp <= PROMO_KNIGHT; pp++) {
-					Move m(row, col, static_cast<uint8_t>(new_row), col);
-					m.set_promo_piece(pp);
-					(!in_check || is_in_interpose_mask(interposition_mask, static_cast<uint8_t>(new_row), col)) && add_move(m, iterator, piece);
-				}
-			}
-			else {
-				// While in check, the move must interpose
-				(!in_check || is_in_interpose_mask(interposition_mask, static_cast<uint8_t>(new_row), col)) && add_move(Move(row, col, static_cast<uint8_t>(new_row), col), iterator, piece);
-
-				// Push by 2
-				if (row == 1 + 5 * !player) {
-					new_row += direction;
-
-					if (_array[new_row][col] == none) {
-						(!in_check || is_in_interpose_mask(interposition_mask, static_cast<uint8_t>(new_row), col)) && add_move(Move(row, col, static_cast<uint8_t>(new_row), col), iterator, piece);
-					}
-				}
+	auto add = [&](const int to) {
+		Move m(row, col, static_cast<uint8_t>(to >> 3), to & 7);
+		if (promotion) {
+			// All 4 under/over promotions
+			for (uint8_t pp = PROMO_QUEEN; pp <= PROMO_KNIGHT; pp++) {
+				m.set_promo_piece(pp);
+				add_move(m, iterator, piece);
 			}
 		}
+		else
+			add_move(m, iterator, piece);
+	};
+
+	if (!(_occupancies[2] & SQUARE_MASKS[ahead])) {
+		if (allowed & SQUARE_MASKS[ahead])
+			add(ahead);
+		if (row == (player ? 1 : 6) && (~_occupancies[2] & allowed & SQUARE_MASKS[ahead + up]))
+			add(ahead + up);
 	}
 
-	// Captures
-
-	// Capture to the left
-	if (col > 0 && (!pin.pinned || is_aligned(direction, -1, pin.dir))) {
-
-		// Nouvelle position
-		int new_row = row + direction;
-		int new_col = col - 1;
-
-		// If there is an enemy piece, or this is an en passant capture
-		bool take = is_enemy(_array[new_row][new_col], player);
-
-		// If this is a normal capture
-		if (take) {
-			// Promotion on capture
-			if (new_row == (player ? 7 : 0)) {
-				for (uint8_t pp = PROMO_QUEEN; pp <= PROMO_KNIGHT; pp++) {
-					Move m(row, col, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col));
-					m.set_promo_piece(pp);
-					(!in_check || is_in_interpose_mask(interposition_mask, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col))) && add_move(m, iterator, piece);
-				}
-			}
-			else {
-				// While in check, the move must interpose
-				(!in_check || is_in_interpose_mask(interposition_mask, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col))) && add_move(Move(row, col, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col)), iterator, piece);
-			}
+	const uint64_t enemies = _occupancies[player];
+	auto capture = [&](const int new_col) {
+		const uint64_t to_bb = SQUARE_MASKS[new_row * 8 + new_col];
+		if (enemies & to_bb) {
+			if (allowed & to_bb)
+				add(new_row * 8 + new_col);
 		}
-
-		// En passant availability
-		else {
-			bool en_passant = (row == 3 + player && _en_passant_col == new_col);
-
-			if (en_passant) {
-				// A lateral discovered check is the one case en passant can expose (both pawns
-				// leave the rank). Test: rnbqkbn1/ppppp3/6p1/3KPp1r/8/7p/PPPP1PPP/RNBQ1BNR w q f6 0 7
-				const Pos king_pos = player ? _white_king_pos : _black_king_pos;
-				if (en_passant_exposes_king(player, row, col, new_col))
-					en_passant = false;
-
-				// While in check, the move must interpose (or capture the checking pawn).
-				// The last clause covers being checked by a pawn that just advanced two
-				// squares, which en passant may capture.
-				// Test: 8/8/n1p1kp2/PpP1p2p/2K1p1pP/4P3/2P2PP1/6B1 w - b6 0 39
-				if (en_passant)
-					(!in_check || is_in_interpose_mask(interposition_mask, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col)) || (king_pos.row == row - direction && abs(king_pos.col - new_col) == 1)) && add_move(Move(row, col, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col)), iterator, piece);
-			}
+		else if (row == 3 + player && _en_passant_col == new_col && (pin_mask & to_bb) && !en_passant_exposes_king(player, row, col, new_col)) {
+			// While in check, the move must interpose or capture the pawn that just advanced two
+			// squares and gives the check.
+			// Test: 8/8/n1p1kp2/PpP1p2p/2K1p1pP/4P3/2P2PP1/6B1 w - b6 0 39
+			const Pos king_pos = player ? _white_king_pos : _black_king_pos;
+			if ((check_mask & to_bb) || (king_pos.row == row - (player ? 1 : -1) && abs(king_pos.col - new_col) == 1))
+				add(new_row * 8 + new_col);
 		}
-	}
-
-	// Capture to the right
-	if (col < 7 && (!pin.pinned || is_aligned(direction, 1, pin.dir))) {
-
-		// Nouvelle position
-		int new_row = row + direction;
-		int new_col = col + 1;
-
-		// If there is an enemy piece, or this is an en passant capture
-		bool take = is_enemy(_array[new_row][new_col], player);
-
-		// If this is a normal capture
-		if (take) {
-			// Promotion on capture
-			if (new_row == (player ? 7 : 0)) {
-				for (uint8_t pp = PROMO_QUEEN; pp <= PROMO_KNIGHT; pp++) {
-					Move m(row, col, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col));
-					m.set_promo_piece(pp);
-					(!in_check || is_in_interpose_mask(interposition_mask, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col))) && add_move(m, iterator, piece);
-				}
-			}
-			else {
-				// While in check, the move must interpose
-				(!in_check || is_in_interpose_mask(interposition_mask, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col))) && add_move(Move(row, col, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col)), iterator, piece);
-			}
-		}
-		// En passant availability
-		else {
-			bool en_passant = (row == 3 + player && _en_passant_col == new_col);
-
-			if (en_passant) {
-				// Same lateral discovered-check test as the left capture
-				const Pos king_pos = player ? _white_king_pos : _black_king_pos;
-				if (en_passant_exposes_king(player, row, col, new_col))
-					en_passant = false;
-
-				// While in check, the move must interpose
-				if (en_passant)
-					(!in_check || is_in_interpose_mask(interposition_mask, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col)) || (king_pos.row == row - direction && abs(king_pos.col - new_col) == 1)) && add_move(Move(row, col, static_cast<uint8_t>(new_row), static_cast<uint8_t>(new_col)), iterator, piece);
-			}
-		}
-	}
-
-	return true;
+	};
+	if (col > 0)
+		capture(col - 1);
+	if (col < 7)
+		capture(col + 1);
 }
 
 // En passant removes two pawns from the same rank at once, which the pin detection cannot see.
@@ -265,135 +162,35 @@ bool Board::en_passant_exposes_king(const bool player, const uint8_t row, const 
 	return false;
 }
 
-// Adds the moves of a knight, accounting for pins and checks
-inline bool Board::add_knight_moves(const bool player, const uint8_t row, const uint8_t col, uint8_t& iterator, const PinnedSquare& pin, const bool in_check, const uint64_t& interposition_mask) noexcept {
-
-	// Piece
-	const uint8_t piece = static_cast<uint8_t>(player ? w_knight : b_knight);
-	bool is_pinned = pin.pinned;
-
-	// A pinned knight cannot move
-	if (is_pinned)
-		return true;
-
-	// Every possible move
-	for (uint8_t m = 0; m < 8; m++) {
-
-		// Direction
-		const uint8_t new_row = row + knight_directions[m][0];
-		if (!is_in_fast(new_row, 0, 7))
-			continue;
-
-		const uint8_t new_col = col + knight_directions[m][1];
-		if (!is_in_fast(new_col, 0, 7))
-			continue;
-
-		// If the square is not occupied by a friendly piece
-		if (!is_ally(_array[new_row][new_col], player)) {
-			// While in check, the move must interpose
-			(!in_check || is_in_interpose_mask(interposition_mask, new_row, new_col)) && add_move(Move(row, col, new_row, new_col), iterator, piece);
-		}
+// Adds the moves of a knight onto the allowed squares, in the order of knight_directions
+inline void Board::add_knight_moves(const int sq, uint8_t& iterator, const uint64_t allowed) noexcept {
+	constexpr int steps[8] = { 10, 6, -6, -10, 17, 15, -15, -17 };	// knight_directions as square offsets
+	const uint64_t targets = ATTACKS.knight[sq] & allowed;
+	if (!targets)
+		return;
+	for (const int step : steps) {
+		const int to = (sq + step) & 63;
+		if ((targets >> to) & 1)
+			add_move(Move(static_cast<uint8_t>(sq >> 3), sq & 7, static_cast<uint8_t>(to >> 3), to & 7), iterator, w_knight);
 	}
-
-	return true;
 }
 
-// Adds the moves of a straight-line slider, accounting for pins and checks
-inline bool Board::add_rect_moves(const bool player, const uint8_t row, const uint8_t col, uint8_t& iterator, const PinnedSquare& pin, const bool in_check, const uint64_t& interposition_mask) noexcept {
-
-	// Piece
-	const uint8_t piece = static_cast<uint8_t>(player ? w_rook : b_rook);
-	bool is_pinned = pin.pinned;
-	Direction pin_dir = pin.dir;
-
-	// Iterate over the 4 directions
-	for (uint8_t m = 0; m < 4; m++) {
-
-		// Direction
-		const int8_t d_row = rect_directions[m][0];
-		const int8_t d_col = rect_directions[m][1];
-
-		// A pinned piece is only examined along the pin direction
-		if (is_pinned && !is_aligned(d_row, d_col, pin_dir))
-			continue;
-
-		// Iterate along the direction
-		uint8_t current_row = row + d_row;
-		uint8_t current_col = col + d_col;
-
-		while (current_row >= 0 && current_row < 8 && current_col >= 0 && current_col < 8) {
-
-			// Piece on the square
-			const uint8_t p2 = _array[current_row][current_col];
-
-			// Stop on a friendly piece
-			if (is_ally(p2, player))
-				break;
-
-			// While in check, the move must interpose
-			if (!in_check || is_in_interpose_mask(interposition_mask, current_row, current_col)) {
-				add_move(Move(row, col, current_row, current_col), iterator, piece);
-			}
-
-			// Stop on an enemy piece
-			if (p2 != none)
-				break;
-
-			current_row += d_row;
-			current_col += d_col;
+// Adds the moves of a slider along one ray (ATTACKS.ray index) onto the allowed squares, nearest first
+template <int D>
+inline void Board::add_ray_moves(const int sq, uint8_t& iterator, const uint64_t allowed) noexcept {
+	uint64_t targets = ray_attacks(D, sq, _occupancies[2]) & allowed;
+	while (targets) {
+		int to;
+		if constexpr ((D & 2) != 0)
+			to = pop_lsb(targets);
+		else {
+			unsigned long highest;
+			_BitScanReverse64(&highest, targets);
+			to = static_cast<int>(highest);
+			targets ^= 1ULL << to;
 		}
+		add_move(Move(static_cast<uint8_t>(sq >> 3), sq & 7, static_cast<uint8_t>(to >> 3), to & 7), iterator, w_queen);
 	}
-
-	return true;
-}
-
-// Adds the moves of a diagonal slider, accounting for pins and checks
-inline bool Board::add_diag_moves(const bool player, const uint8_t row, const uint8_t col, uint8_t& iterator, const PinnedSquare& pin, const bool in_check, const uint64_t& interposition_mask) noexcept {
-
-	// Piece
-	const uint8_t piece = static_cast<uint8_t>(player ? w_bishop : b_bishop);
-	bool is_pinned = pin.pinned;
-	Direction pin_dir = pin.dir;
-
-	// Iterate over the 4 directions
-	for (uint8_t m = 0; m < 4; m++) {
-
-		// Direction
-		const int8_t d_row = diag_directions[m][0];
-		const int8_t d_col = diag_directions[m][1];
-
-		// A pinned piece is only examined along the pin direction
-		if (is_pinned && !is_aligned(d_row, d_col, pin_dir))
-			continue;
-
-		// Iterate along the direction
-		uint8_t current_row = row + d_row;
-		uint8_t current_col = col + d_col;
-
-		while (current_row >= 0 && current_row < 8 && current_col >= 0 && current_col < 8) {
-
-			// Piece on the square
-			const uint8_t p2 = _array[current_row][current_col];
-
-			// Stop on a friendly piece
-			if (is_ally(p2, player))
-				break;
-
-			// While in check, the move must interpose
-			if (!in_check || is_in_interpose_mask(interposition_mask, current_row, current_col)) {
-				add_move(Move(row, col, current_row, current_col), iterator, piece);
-			}
-
-			// Stop on an enemy piece
-			if (p2 != none)
-				break;
-
-			current_row += d_row;
-			current_col += d_col;
-		}
-	}
-
-	return true;
 }
 
 // Returns the list of legal moves
@@ -413,23 +210,13 @@ bool Board::get_moves() noexcept {
 
 	// Still to optimise:
 	// - move generation for every piece, worth revisiting
-	// - find the most efficient way to build the control array around the king
-	// - keep an array of empty or non-friendly squares to resolve reachability faster?
-	// - cut down the number of board square lookups (they add up)
 	// - use the Piece struct for faster access to piece types and colours
-	// - fold get_square_attacker into get_controls_around_king?
+	// - fold get_square_attacker into get_attacked_squares?
 	// - reuse data from the previous position? (pins, controls, attackers)
-	// - among the controlled squares around the king, skip those occupied by a friendly piece
-	// - remember where the pieces are to avoid sweeping the whole board (costly otherwise)
-	// - iterate bottom-up for White and top-down for Black, cutting at the 16th piece, to avoid scanning the whole board (may be moot once friendly piece positions are stored)
-	// - use a different structure for pins? there are only 8 possible ones, and the calls can be costly
-	// - precomputed attack tables for knight, pawn and king (see BBC)
 	// - precomputed control tables, stored per position for reuse
 
 	// BITBOARDS:
 	// - is _king_pos still needed now that it is stored elsewhere?
-	// - avoid full-board iteration, look only where the pieces are
-	// - avoid hitting _array[][] constantly (costly)
 	// - Magic bitboards
 
 	// MICRO-OPTIMIZATIONS:
@@ -449,8 +236,11 @@ bool Board::get_moves() noexcept {
 	// King position
 	Pos king_pos = player ? _white_king_pos : _black_king_pos;
 
-	// Pins in the position, for the side to move
-	PinsMap pins = get_pins(player);
+	const int king_sq = king_pos.row * 8 + king_pos.col;
+
+	// Pinned pieces of the side to move
+	uint8_t pin_dirs[64];
+	const uint64_t pinned = get_pins(player, king_sq, pin_dirs);
 
 	// Look at the king's attackers, if any
 	int n_attackers = 0;
@@ -463,57 +253,49 @@ bool Board::get_moves() noexcept {
 	bool check_kingside = !in_check && (player ? _castling_rights.k_w : _castling_rights.k_b);
 	bool check_queenside = !in_check && (player ? _castling_rights.q_w : _castling_rights.q_b);
 
-	// Generate the controls around the king (and the pieces attacking it)
-	uint16_t controls_around_king = get_controls_around_king(king_pos, player, check_kingside, check_queenside);
+	// Squares attacked by the enemy around the king (and on the squares it crosses when castling)
+	const uint64_t zone = ATTACKS.zone1[king_sq] | (check_kingside ? 4ULL << king_sq : 0) | (check_queenside ? 1ULL << (king_sq - 2) : 0);
+	const uint64_t attacked = get_attacked_squares(player, zone);
 
 	// Iterator
 	uint8_t iterator = 0;
 
-	// Add the king moves onto empty, uncontrolled squares
-	add_king_moves(player, king_pos, controls_around_king, iterator, check_kingside, check_queenside);
-
-	// With one attacker we can store the squares between king and attacker, for interpositions
-	uint64_t interposition_mask = in_check ? get_interpose_mask(king_pos, attacker) : 0;
+	// Add the king moves onto uncontrolled squares
+	add_king_moves(player, king_sq, attacked, iterator, check_kingside, check_queenside);
 
 	// Outside of a double check, the other pieces can be considered
 	if (n_attackers < 2) {
 
+		// With one attacker, a move must land between the king and the attacker, or capture it
+		const uint64_t check_mask = in_check ? get_interpose_mask(king_pos, attacker) : ~0ULL;
+		const uint64_t not_own = ~_occupancies[!player];
+
 		// Iterate over the friendly pieces
-		uint64_t bb = _occupancies[!player];
+		for (uint64_t bb = _occupancies[!player]; bb; ) {
+			const int sq = pop_lsb(bb);
 
-		while (bb) {
+			// A pinned piece stays on the line between the king and the pinning piece
+			const uint64_t pin_mask = (pinned >> sq) & 1 ? ATTACKS.ray[pin_dirs[sq]][king_sq] : ~0ULL;
+			const uint64_t allowed = not_own & pin_mask & check_mask;
 
-			// Fetch a square holding a friendly piece
-			int sq = pop_lsb(bb);  // 0..63
+			const uint8_t type = piece_type(_array[sq >> 3][sq & 7]);
+			if (type == 1)
+				add_pawn_moves(player, sq, iterator, pin_mask, check_mask);
+			else if (type == 2)
+				add_knight_moves(sq, iterator, allowed);
 
-			// Conversion to row/col
-			uint8_t row = static_cast<uint8_t>(sq >> 3);
-			uint8_t col = sq & 7;
-
-			// Piece type: a single array read instead of scanning up to 5 bitboards
-			// (the king, absent from that scan, falls through every branch below)
-			const uint8_t piece = _array[row][col];
-
-			// Pawn
-			if (is_pawn(piece)) {
-				add_pawn_moves(player, row, col, iterator, pins.pins[row][col], in_check, interposition_mask);
-				continue;
+			// Rays in the order of rect_directions, then diag_directions
+			if (type == 4 || type == 5) {
+				add_ray_moves<7>(sq, iterator, allowed);
+				add_ray_moves<4>(sq, iterator, allowed);
+				add_ray_moves<6>(sq, iterator, allowed);
+				add_ray_moves<5>(sq, iterator, allowed);
 			}
-
-			// Knight
-			if (is_knight(piece)) {
-				add_knight_moves(player, row, col, iterator, pins.pins[row][col], in_check, interposition_mask);
-				continue;
-			}
-
-			// Straight-line slider
-			if (is_rectilinear(piece)) {
-				add_rect_moves(player, row, col, iterator, pins.pins[row][col], in_check, interposition_mask);
-			}
-
-			// Diagonal slider
-			if (is_diagonal(piece)) {
-				add_diag_moves(player, row, col, iterator, pins.pins[row][col], in_check, interposition_mask);
+			if (type == 3 || type == 5) {
+				add_ray_moves<3>(sq, iterator, allowed);
+				add_ray_moves<2>(sq, iterator, allowed);
+				add_ray_moves<1>(sq, iterator, allowed);
+				add_ray_moves<0>(sq, iterator, allowed);
 			}
 		}
 	}
@@ -524,22 +306,10 @@ bool Board::get_moves() noexcept {
 	return true;
 }
 
-// Builds the control map around the king
-uint16_t Board::get_controls_around_king(Pos king_pos, bool player, bool kingside_castle_check, bool queenside_castle_check) const noexcept {
-
-	// Logique:
-	// Iterate over the enemy pieces
-	// Cut early the moves and directions that cannot reach the squares of interest
-	// Fill in the control map
-
-	// Action zone (the squares we care about)
-	const uint8_t min_row = static_cast<uint8_t>(max(0, king_pos.row - 1));
-	const uint8_t max_row = static_cast<uint8_t>(min(7, king_pos.row + 1));
-	const uint8_t min_col = static_cast<uint8_t>(max(0, king_pos.col - 1 - queenside_castle_check));
-	const uint8_t max_col = static_cast<uint8_t>(min(7, king_pos.col + 1 + kingside_castle_check));
-
-	// Every square attacked by an enemy piece, built from attack tables.
-	// Sliders see through the king under consideration (it cannot hide behind itself).
+// Squares attacked by the enemy of player, exact inside zone only: an enemy piece that cannot reach
+// the zone on an empty board is skipped. Sliders see through the king of player (it cannot hide
+// behind itself).
+uint64_t Board::get_attacked_squares(const bool player, const uint64_t zone) const noexcept {
 	const uint64_t* enemy = _bitboards + (player ? 6 : 0);	// enemy[1..6] = pawn..king
 	const uint64_t occ = _occupancies[2] & ~_bitboards[player ? w_king : b_king];
 
@@ -551,28 +321,22 @@ uint16_t Board::get_controls_around_king(Pos king_pos, bool player, bool kingsid
 	for (uint64_t bb = enemy[2]; bb;)
 		attacked |= ATTACKS.knight[pop_lsb(bb)];
 
-	for (uint64_t bb = enemy[3] | enemy[5]; bb;)
-		attacked |= diag_attacks(pop_lsb(bb), occ);
+	for (uint64_t bb = enemy[3] | enemy[5]; bb;) {
+		const int sq = pop_lsb(bb);
+		if (ATTACKS.diag_lines[sq] & zone)
+			attacked |= diag_attacks(sq, occ);
+	}
 
-	for (uint64_t bb = enemy[4] | enemy[5]; bb;)
-		attacked |= rect_attacks(pop_lsb(bb), occ);
+	for (uint64_t bb = enemy[4] | enemy[5]; bb;) {
+		const int sq = pop_lsb(bb);
+		if (ATTACKS.rect_lines[sq] & zone)
+			attacked |= rect_attacks(sq, occ);
+	}
 
 	if (enemy[6])
 		attacked |= ATTACKS.king[std::countr_zero(enemy[6])];
 
-	// Keep the action zone only, and map it onto the 3x5 control bits
-	uint64_t zone = 0;
-	const uint64_t zone_row = (0xFFULL >> (7 - max_col + min_col)) << min_col;
-	for (int r = min_row; r <= max_row; r++)
-		zone |= zone_row << (r * 8);
-
-	uint16_t controls = 0;
-	for (uint64_t hits = attacked & zone; hits;) {
-		const int sq = pop_lsb(hits);
-		controls |= control_bit(static_cast<int8_t>((sq >> 3) - king_pos.row), static_cast<int8_t>((sq & 7) - king_pos.col));
-	}
-
-	return controls;
+	return attacked;
 }
 
 // Returns one of the pieces attacking the square, when there are several
@@ -686,99 +450,31 @@ uint64_t Board::get_interpose_mask(Pos king_pos, const PieceSquare &attacker) co
 	return mask;
 }
 
-// Returns the pin list for the given side
-PinsMap Board::get_pins(bool player) const noexcept {
-
-	// Pinned pieces by direction (at most 8: 2 per direction, on either side of the king)
-	PinsMap pins;
-
-	// Logic: start from the player's king
-	// Look in each possible direction
-
-	// For each direction, walk until a piece is found or the board ends (break)
-	// If the piece is not friendly, move on to the next direction
-	// Record the square, pinned or not
-	// Keep walking that direction to the next piece, or off the board (break)
-	// The recorded square is pinned iff the second piece found is an enemy slider matching the direction
-
-	// King position of the side concerned
-	uint8_t king_row = static_cast<uint8_t>(player ? _white_king_pos.row : _black_king_pos.row);
-	uint8_t king_col = static_cast<uint8_t>(player ? _white_king_pos.col : _black_king_pos.col);
-
-	// Enemy sliders able to pin along each kind of direction
+// Pinned pieces of player: a friendly piece alone between the king and an enemy slider of the line
+// type. dirs[sq] = direction (ATTACKS.ray index) from the king, set for the pinned squares only.
+uint64_t Board::get_pins(const bool player, const int king_sq, uint8_t* dirs) const noexcept {
 	const uint64_t* enemy = _bitboards + (player ? 6 : 0);
 	const uint64_t diag_pinners = enemy[3] | enemy[5];
 	const uint64_t rect_pinners = enemy[4] | enemy[5];
-	const int king_sq = king_row * 8 + king_col;
+	const uint64_t own = _occupancies[!player];
+	const uint64_t occ = _occupancies[2];
 
-	// Walk the directions
+	uint64_t pinned = 0;
 	for (int d = 0; d < 8; d++) {
+		const uint64_t pinners = ATTACKS.ray[d][king_sq] & (d < 4 ? diag_pinners : rect_pinners);
 
-		// No matching enemy slider anywhere on this ray: no pin possible, skip the walk
-		if (!(ATTACKS.ray[d][king_sq] & (d < 4 ? diag_pinners : rect_pinners)))
+		// No matching enemy slider anywhere on this ray: no pin possible
+		if (!pinners)
 			continue;
 
-		// Direction being visited
-		int8_t d_row = all_directions[d][0];
-		int8_t d_col = all_directions[d][1];
-
-		// Position, to be incremented
-		int row = king_row + d_row;
-		int col = king_col + d_col;
-
-		// Have we already found a pinnable piece?
-		bool found_candidate = false;
-
-		// Position of the pinnable piece
-		Pos candidate_pos;
-
-		// Iterate over the board
-		while (row >= 0 && row < 8 && col >= 0 && col < 8) {
-			uint8_t piece = _array[row][col];
-
-			// We hit a piece
-			if (piece != none) {
-
-				// If no pinnable piece was found yet
-				if (!found_candidate) {
-
-					// An enemy piece cannot be pinned, move on to the next direction
-					if (!is_ally(piece, player)) {
-						break;
-					}
-
-					// The piece is pinnable
-					candidate_pos = { row, col };
-					found_candidate = true;
-				}
-
-				// We already have a pinnable piece
-				else {
-
-					// No pin possible when covered by a friendly piece
-					if (is_ally(piece, player)) {
-						break;
-					}
-
-					// Is the movement straight (otherwise it is diagonal)?
-					bool is_rect = abs(d_row) + abs(d_col) == 1;
-
-					if ((is_rect && is_rectilinear(piece)) || (!is_rect && is_diagonal(piece))) {
-						pins.pins[candidate_pos.row][candidate_pos.col].pinned = true;
-						pins.pins[candidate_pos.row][candidate_pos.col].dir = { d_row, d_col };
-					}
-
-					break; // Stop searching this direction, pin or no pin
-				}
-			}
-
-			row += d_row;
-			col += d_col;
+		// First piece on the ray, then the second one seen through it
+		const uint64_t first = ray_attacks(d, king_sq, occ) & own;
+		if (first && (ray_attacks(d, king_sq, occ & ~first) & pinners)) {
+			pinned |= first;
+			dirs[_tzcnt_u64(first)] = static_cast<uint8_t>(d);
 		}
 	}
-
-
-	return pins;
+	return pinned;
 }
 
 // Tells whether the side to move is in check
@@ -828,4 +524,53 @@ bool Board::move_may_give_check(const Move& move, const int king_sq) const noexc
 		| (ATTACKS.pawn[white ? 1 : 0][king_sq] & after(1))
 		| (diag_attacks(king_sq, occ) & (after(3) | after(5)))
 		| (rect_attacks(king_sq, occ) & (after(4) | after(5)))) != 0;
+}
+
+CheckTargets Board::check_targets(const bool white_mover, const int king_sq) const noexcept
+{
+	const uint64_t* own = _bitboards + (white_mover ? 0 : 6);	// own[1..6] = pawn..king
+	const uint64_t occ = _occupancies[2];
+	const uint64_t diag = diag_attacks(king_sq, occ);
+	const uint64_t rect = rect_attacks(king_sq, occ);
+
+	CheckTargets t;
+	t.king_sq = king_sq;
+	t.direct[1] = ATTACKS.pawn[white_mover ? 1 : 0][king_sq];
+	t.direct[2] = ATTACKS.knight[king_sq];
+	t.direct[3] = diag;
+	t.direct[4] = rect;
+	t.direct[5] = diag | rect;
+	for (int type = 1; type <= 5; type++)
+		t.already_attacked |= (t.direct[type] & own[type]) != 0;
+
+	// Only the first piece met on a line from the king can uncover something, and only when a
+	// slider of that line type stands behind it
+	const uint64_t mover = _occupancies[white_mover ? 0 : 1];
+	if (const uint64_t first = diag & mover; first && (diag_attacks(king_sq, occ & ~first) & (own[3] | own[5])))
+		t.discoverers |= first;
+	if (const uint64_t first = rect & mover; first && (rect_attacks(king_sq, occ & ~first) & (own[4] | own[5])))
+		t.discoverers |= first;
+	return t;
+}
+
+CheckTargets Board::own_check_targets() const noexcept
+{
+	const uint64_t enemy_king = _bitboards[_player ? b_king : w_king];
+	return enemy_king ? check_targets(_player, static_cast<int>(_tzcnt_u64(enemy_king))) : CheckTargets();
+}
+
+bool Board::move_may_give_check(const Move& move, const CheckTargets& targets) const noexcept
+{
+	const int from = move.start_row * 8 + move.start_col;
+	if (targets.already_attacked || (targets.discoverers & SQUARE_MASKS[from]))
+		return move_may_give_check(move, targets.king_sq);
+
+	// Castling, en passant and promotions answer true, as in the full test
+	const uint8_t type = piece_type(_array[move.start_row][move.start_col]);
+	if (type == 6)
+		return abs(move.end_col - move.start_col) == 2;
+	if (type == 1 && (move.end_row == 0 || move.end_row == 7 || (move.end_col != move.start_col && _array[move.end_row][move.end_col] == none)))
+		return true;
+
+	return (targets.direct[type] & SQUARE_MASKS[move.end_row * 8 + move.end_col]) != 0;
 }
