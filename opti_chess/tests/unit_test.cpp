@@ -8671,6 +8671,31 @@ TEST(Evaluation, WeightOverrides) {
 	EXPECT_FLOAT_EQ(e._long_term_piece_mobility, defaults._long_term_piece_mobility);
 }
 
+// The danger of a king fades out with the attacking potential of the other side. With too little
+// material left to mate, an active king was read as an attacked one: up to 200 cp the wrong way in
+// endings (two knights "attacking" a lone king, rooks around a king that walks up the board).
+TEST(EvalKing, KingDangerNeedsMaterialToMate) {
+	Evaluator with, without;
+	without._king_safety = 0.0f;
+	auto king_term = [&](const char* fen) {
+		Board b;
+		b.from_fen(fen);
+		Evaluation a, c;
+		b.evaluate(&a, &with, false, nullptr, false);
+		b.evaluate(&c, &without, false, nullptr, false);
+		return a._value - c._value;
+	};
+	// Attacking potential below 0.02: nothing left (was 198 and -165)
+	EXPECT_EQ(king_term("3k4/6N1/3K4/6N1/8/8/8/8 w - - 0 1"), 0);
+	EXPECT_EQ(king_term("K7/P1k5/7R/8/8/8/8/1r6 w - - 0 1"), 0);
+	// Two rooks each, about 0.13: a small part (was 218 and -110)
+	EXPECT_LT(abs(king_term("8/2R2R2/4k1r1/4P2r/8/3KP2p/1pP5/8 w - - 0 41")), 50);
+	EXPECT_LT(abs(king_term("5r1k/6p1/p1P1p3/1p6/4pr2/P3K3/3R4/2R5 b - - 0 1")), 50);
+	// Queens and rooks on the board: unchanged
+	EXPECT_EQ(king_term("5rk1/6p1/pq1b3p/3p4/2p1n3/PP3N1P/4p1P1/RQR4K w - - 2 31"), -382);
+	EXPECT_EQ(king_term("r1b2bnr/pppp1k1p/2n2q2/8/5B2/2N2Q2/PPP3PP/R4RK1 b - - 2 12"), 240);
+}
+
 // Golden checksum of the full static evaluation (value, uncertainty, winnability, average
 // score) and of the sorted move order over fixed-seed random playouts, captured again on
 // 2026-12-25 with the refitted weights (docs/THREATS-2512.md, section 3).
