@@ -93,6 +93,14 @@ struct AnalysisLine {
 // Same preconditions as update_snapshot (tree locked or worker stopped)
 vector<AnalysisLine> analysis_lines(const Node& root, const Move& best, const Move& best_eval, size_t max_lines = 5, int plies = 5);
 
+// Number at the end of an arrow: expected score of the side to move out of 100 (wins + half of the
+// draws, from the WDL), or "+M3" / "-M2" when it mates / gets mated. avg_score is White's
+string arrow_label(bool player, float avg_score, int mate);
+
+// Colour of an arrow, by its part of the visits: red (few), orange, yellow, green, cyan, blue, violet
+// (nearly all); grey for a move seen by the quiescence only
+Color move_color(int explorations, int total_explorations, bool is_quiescence);
+
 // "+0.40", "-1.25", "0.00", "+M3", "-M2" (mate: is_eval_mate(value))
 string eval_label(int value, int mate, int decimals = 2);
 
@@ -376,7 +384,9 @@ public:
 			int chosen_iterations;
 			int child_iterations;
 			bool is_best_move;
+			bool is_best_eval_move;
 			int eval_value;
+			float eval_avg_score;
 		};
 		vector<ArrowEntry> arrows;
 		// Header display rule: show the BEST line found (best score), not the
@@ -433,7 +443,7 @@ public:
 	Color _slider_background_color = { 100, 100, 100, 75 };
 
 	// Thickness of the arrows (relative to the size of a square)
-	float _arrow_scale = 0.14f;
+	float _arrow_scale = 0.125f;
 	float _arrow_thickness = 50.0f;
 
 	// Are the arrows displayed? (not when the user wants to play against the AI, for instance)
@@ -451,6 +461,10 @@ public:
 
 	// Icon
 	Image _icon;
+
+	// Grogros's head
+	Image _grogros_image;
+	Texture2D _grogros_texture = {};
 
 	// Cursor
 	Image _cursor_image;
@@ -523,8 +537,10 @@ public:
 	// Panel around the board (gui_panel.cpp)
 	Ui _ui;
 	UiTab _tab = UiTab::analysis;
-	bool _show_details = false; // Analysis tab: text report instead of the lines
+	bool _show_details = true; // Analysis tab: full report and variations, or the table of the best lines
 	float _details_slider = 0.0f;
+	float _variants_slider = 0.0f;
+	float _pgn_slider = 0.0f;
 	UiAction _ui_action = UiAction::none;
 	int _ui_action_arg = 0;
 	Txt _message = Txt::count;
@@ -652,9 +668,9 @@ public:
 	void draw_exploration_arrows();
 
 	// Draws the line of an arrow, then the disc at its end with the evaluation
-	void draw_arrow_line(Move move, bool best);
+	void draw_arrow_line(const TreeSnapshot::ArrowEntry& arrow, Color c);
 	Vector2 square_center(int row, int col) const;
-	void draw_arrow_end(Move move, bool best, const string& label);
+	void draw_arrow_end(const TreeSnapshot::ArrowEntry& arrow, Color c, const string& label);
 
 	// Loads the textures
 	void load_resources();
@@ -697,7 +713,13 @@ public:
 	void draw_player_row(bool white, float y_mid);
 	void draw_play_tab();
 	void draw_analysis_tab(bool analysed);
-	void draw_details();
+	void draw_details(bool analysed);
+	void draw_figures(bool analysed);
+	string report_text(bool analysed);
+	Evaluation shown_evaluation() const;
+	// White / draw / Black bar beside the board, with the evaluation, the score and the evaluation it stands for
+	void draw_eval_bar(const Rectangle& bar);
+	void draw_text_area(const string& text, const Rectangle& page_rect, float size, float* slider);
 	void draw_position_tab();
 	void draw_settings_tab();
 

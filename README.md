@@ -130,7 +130,7 @@ Everything can be done with the mouse. The board stays on the left; the panel on
 | Tab | Content |
 |-----|---------|
 | Play (`F1`) | Who plays each side (Human or Zero), the clocks, start / pause / reset, new game |
-| Analysis (`F2`) | Analyze / stop, evaluation, search figures, the best lines, play best, clear; "Details" shows the full text report, the variations and the PGN |
+| Analysis (`F2`) | Analyze / stop, evaluation, score, depth, nodes, chances, the full text report (search figures, static evaluation, tables), every variation and the PGN, play best, clear; "Table" shows the five best lines instead of the text |
 | Position (`F3`) | Paste / copy the FEN, copy the PGN, save / load, promote a line, puzzle test, screenshot, chess.com, follow a board on screen |
 | Settings (`F4`) | Arrows, boost, full screen, search options |
 
@@ -155,7 +155,7 @@ The most useful bindings (key names are the ones raylib reads, which are physica
 | `Ctrl` + `↑` / `↓` | Toggle GrogrosZero as the player at the top / bottom of the board |
 | `Del` | Delete the GrogrosZero search tree (the position and its history are kept) |
 | `I` / `O` | A/B toggle: TT in the main search (default off) / transposition DAG (default on) |
-| `H` | Show / hide the arrows and the chances bar |
+| `H` | Show / hide the arrows (score of the side to move out of 100, from the win / draw / loss chances; colour by share of the visits) and the chances bar |
 | `Y` / `Z` | Cycle forced exploration (round-robin on the least-visited child): off, every 1024, 256, 64, 16 refinements |
 | `T` | Run the built-in test suite (see below) |
 | `W` | Print the Zobrist key of the current position |

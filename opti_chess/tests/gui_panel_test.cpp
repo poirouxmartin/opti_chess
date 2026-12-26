@@ -50,6 +50,65 @@ TEST(GuiPanel, EvalLabel) {
 	EXPECT_EQ(eval_label(-99500000, -2), "-M2");
 }
 
+// The number on an arrow is the expected score of the side to move, from the WDL
+TEST(GuiPanel, ArrowsShowTheScoreOfTheSideToMove) {
+	EXPECT_EQ(arrow_label(true, 0.53f, 0), "53");
+	EXPECT_EQ(arrow_label(false, 0.53f, 0), "47");
+	EXPECT_EQ(arrow_label(true, 0.0f, 0), "0");
+	EXPECT_EQ(arrow_label(true, 1.0f, 0), "100");
+	EXPECT_EQ(arrow_label(true, 1.0f, 3), "+M3");
+	EXPECT_EQ(arrow_label(false, 1.0f, 3), "-M3"); // White mates, Black to move
+	EXPECT_EQ(arrow_label(false, 0.0f, -2), "+M2");
+}
+
+// Red for a move with few visits, then yellow, green and blue; grey without any
+TEST(GuiPanel, ArrowColourFollowsTheVisits) {
+	const auto same = [](const Color a, const Color b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; };
+	EXPECT_TRUE(same(move_color(0, 100, true), GRAY));
+	const Color few = move_color(1, 100, false), some = move_color(20, 100, false), half = move_color(50, 100, false), most = move_color(75, 100, false);
+	EXPECT_GT(few.r, 250); EXPECT_LT(few.g, 100); EXPECT_LT(few.b, 100);
+	EXPECT_GT(some.r, 250); EXPECT_GT(some.g, 250); EXPECT_LT(some.b, 100);
+	EXPECT_LT(half.r, 100); EXPECT_GT(half.g, 250);
+	EXPECT_GT(most.b, 250); EXPECT_GT(most.b, most.g);
+}
+
+// Every figure of the former text report stays in the Analysis tab
+TEST(GuiPanel, ReportHasEveryFigure) {
+	static Evaluator evaluator;
+	if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
+	if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
+	monte_node_buffer.reset(); monte_board_buffer.reset(); node_map.clear(); transposition_table.clear();
+	Board b;
+	b.from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+	Node root(&b);
+	Board* const board = main_GUI._board;
+	Node* const node = main_GUI._root_exploration_node;
+	main_GUI._board = &b;
+	main_GUI._root_exploration_node = &root;
+	EXPECT_NE(main_GUI.report_text(false).find("SEARCH PARAMETERS"), string::npos);
+	root.grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 500, 10);
+	main_GUI.update_snapshot(true);
+	main_GUI.refresh_snapshot();
+	const string report = main_GUI.report_text(true);
+	for (const char* item : { "alpha:", "beta:", "gamma:", "q_depth:", "TT main search:", "TT node DAG:", "worker:", "STATIC EVAL", "ADVANCEMENT", "CLOSED", "MATERIAL",
+			"POSITIONING", "ACTIVITY", "PAWN STRUCTURE", "KING", "ENDGAME", "POSITION NATURE", "TOTAL COMPONENTS", "Time:", "Depth:", "Qdepth:", "Eval:", "Confidence:",
+			"Winnable:", "WDL:", "Score:", "Tree nodes:", "N/s", "Iterations:", "I/s", "Forced:", "Forced explorations:", "TT", "boards" })
+		EXPECT_NE(report.find(item), string::npos) << item;
+	// The variations keep the chances and the counts of each move
+	for (const char* item : { "Eval:", "WDL:", "Score:", "C:", "I:", "N:", "D:", "T:" })
+		EXPECT_NE(main_GUI._tree_snapshot.exploration_variants.find(item), string::npos) << item;
+	// The score of an arrow is the one of the WDL of its move
+	for (auto const& arrow : main_GUI._tree_snapshot.arrows) {
+		const WDL w = root._children.at(arrow.move)._node->_deep_evaluation.shown()._wdl;
+		EXPECT_NEAR(arrow.eval_avg_score, w.win_chance + 0.5f * w.draw_chance, 0.01f);
+	}
+	main_GUI._board = board;
+	main_GUI._root_exploration_node = node;
+	main_GUI.invalidate_snapshot();
+	recycle_detached_node(&root);
+	monte_node_buffer.reset(); monte_board_buffer.reset(); node_map.clear();
+}
+
 // The Analysis tab: most explored moves, best value first, and the highlighted one is the move
 // that "Play best" plays
 TEST(GuiPanel, AnalysisLinesMatchTheRoot) {

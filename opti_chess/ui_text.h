@@ -10,6 +10,7 @@ enum class Txt {
 	best_move, evaluation, depth, draw, arrows, clear, promote, details, back, analyze, stop, play_best, no_analysis,
 	clipboard, paste_fen, copy_fen, copy_pgn, files, save, load, screenshot, other, chesscom,
 	search, graph, main_table, forced, off, boost, site_link, follow_board, auto_play, window, full_screen, flip,
+	score, nodes, table,
 	bot_waits, fen_copied, pgn_copied, bad_fen, saved, save_failed, no_file, no_board, shot_saved, no_move,
 	count
 };
@@ -31,6 +32,7 @@ inline constexpr UiString UI_STRINGS[] = {
 	{ "Forced", "Forcé" }, { "Off", "Non" }, { "Boost", "Priorité haute" }, { "Site link", "Lien site" },
 	{ "Follow board", "Suivre un échiquier" }, { "Auto-play", "Jeu automatique" }, { "Window", "Fenêtre" },
 	{ "Full screen", "Plein écran" }, { "Flip", "Tourner" },
+	{ "score", "score" }, { "nodes", "nœuds" }, { "Table", "Tableau" },
 	{ "Bot waits: start clock", "Bot en attente : lancer la pendule" }, { "FEN copied", "FEN copiée" }, { "PGN copied", "PGN copié" },
 	{ "Invalid position", "Position invalide" }, { "Position saved", "Position enregistrée" }, { "Save failed", "Échec enregistrement" },
 	{ "No saved position", "Aucune position" }, { "No board on screen", "Aucun échiquier visible" },

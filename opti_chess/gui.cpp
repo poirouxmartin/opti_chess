@@ -480,10 +480,11 @@ void GUI::draw_exploration_arrows()
 			if (it == _tree_snapshot.arrows.end())
 				continue;
 
+			const Color c = move_color(it->chosen_iterations, _tree_snapshot.iterations, it->child_iterations == 0);
 			if (ends)
-				draw_arrow_end(move, it->is_best_move, eval_label(it->eval_value, _root_exploration_node->_board->is_eval_mate(it->eval_value), 1));
+				draw_arrow_end(*it, c, arrow_label(_tree_snapshot.board_player, it->eval_avg_score, _root_exploration_node->_board->is_eval_mate(it->eval_value)));
 			else
-				draw_arrow_line(move, it->is_best_move);
+				draw_arrow_line(*it, c);
 		}
 }
 
@@ -515,43 +516,64 @@ Vector2 GUI::square_center(const int row, const int col) const {
 	return { _board_padding_x + _tile_size * (orientation_index(col) + 0.5f), _board_padding_y + _tile_size * (orientation_index(7 - row) + 0.5f) };
 }
 
-// Radius of the disc at the end of an arrow, relative to a square
-constexpr float ARROW_END = 0.24f;
-
-// Draws the line of an arrow
-void GUI::draw_arrow_line(const Move move, const bool best)
+// Draws the line of an arrow. Black outline: most explored move; white one: move with the best value
+void GUI::draw_arrow_line(const TreeSnapshot::ArrowEntry& arrow, const Color c)
 {
+	const Move move = arrow.move;
 	const Vector2 from = square_center(move.start_row, move.start_col), to = square_center(move.end_row, move.end_col);
-	const Color c = best ? ColorAlpha(ui::ACCENT_TEXT, 0.95f) : ColorAlpha(ui::DIM, 0.7f);
-
 	const int d_row = abs(move.end_row - move.start_row), d_col = abs(move.end_col - move.start_col);
-	if (d_row + d_col == 3 && d_row != 0 && d_col != 0) // knight
-		draw_line_bezier(from.x, from.y, to.x, to.y, _arrow_thickness, c);
-	else {
-		// Up to the edge of the disc, which is translucent
-		const float length = max(1.0f, hypotf(to.x - from.x, to.y - from.y));
-		const float t = max(0.0f, 1.0f - _tile_size * ARROW_END / length);
-		draw_line_ex(from.x, from.y, from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, _arrow_thickness, c);
-	}
+	const bool knight = d_row + d_col == 3 && d_row != 0 && d_col != 0;
+	const auto line = [&](const float line_scale, const float start_scale, const Color color) {
+		if (knight)
+			draw_line_bezier(from.x, from.y, to.x, to.y, _arrow_thickness * line_scale, color);
+		else
+			draw_line_ex(from.x, from.y, to.x, to.y, _arrow_thickness * line_scale, color);
+		draw_circle(from.x, from.y, _arrow_thickness * start_scale, color);
+	};
+	if (arrow.is_best_move || arrow.is_best_eval_move)
+		line(1.4f, 1.2f, arrow.is_best_eval_move ? WHITE : BLACK);
+	line(1.0f, 1.0f, c);
 }
 
-// Draws the end of an arrow: a disc with the evaluation
-void GUI::draw_arrow_end(const Move move, const bool best, const string& label)
+// Draws the end of an arrow: a disc with the score of the move
+void GUI::draw_arrow_end(const TreeSnapshot::ArrowEntry& arrow, const Color c, const string& label)
 {
-	const Vector2 to = square_center(move.end_row, move.end_col);
-	const float radius = _tile_size * ARROW_END;
-	draw_circle(to.x, to.y, radius, ColorAlpha(best ? ui::ACCENT_TEXT : ui::DIM, 0.95f));
+	const Vector2 to = square_center(arrow.move.end_row, arrow.move.end_col);
+	if (arrow.is_best_move || arrow.is_best_eval_move)
+		draw_circle(to.x, to.y, _arrow_thickness * 2.2f, arrow.is_best_eval_move ? WHITE : BLACK);
+	draw_circle(to.x, to.y, _arrow_thickness * 2.0f, c);
 
-	float size = _tile_size * 0.23f;
-	Vector2 box = MeasureTextEx(_text_font, label.c_str(), size, 0.0f);
-	if (const float room = 1.8f * radius; box.x > room) {
+	float size = _arrow_thickness * 1.85f;
+	Vector2 box = MeasureTextEx(_text_font, label.c_str(), size, _font_spacing * size);
+	if (const float room = _arrow_thickness * 3.25f; box.x > room) {
 		size *= room / box.x;
-		box = MeasureTextEx(_text_font, label.c_str(), size, 0.0f);
+		box = MeasureTextEx(_text_font, label.c_str(), size, _font_spacing * size);
 	}
-	DrawTextEx(_text_font, label.c_str(), { to.x - box.x / 2.0f, to.y - box.y / 2.0f }, size, 0.0f, ui::ON_ACCENT);
+	DrawTextEx(_text_font, label.c_str(), { to.x - box.x / 2.0f, to.y - box.y / 2.0f }, size, _font_spacing * size, BLACK);
 
 	// A click on the end of an arrow plays its move
-	_grogros_arrows.push_back(move);
+	_grogros_arrows.push_back(arrow.move);
+}
+
+string arrow_label(const bool player, const float avg_score, const int mate) {
+	if (mate != 0)
+		return (mate * (player ? 1 : -1) > 0 ? "+M" : "-M") + to_string(abs(mate));
+	return to_string(float_to_int(100.0f * (player ? avg_score : 1.0f - avg_score)));
+}
+
+Color move_color(const int explorations, const int total_explorations, const bool is_quiescence) {
+	if (is_quiescence)
+		return GRAY;
+
+	const float x = static_cast<float>(explorations) / static_cast<float>(total_explorations);
+
+	// Attenuation factor towards white
+	const float white_attenuation = 0.3f;
+
+	const auto red = static_cast<unsigned char>(255.0f * ((1 - white_attenuation) * ((x <= 0.2f) + (x > 0.2f && x < 0.4f) * (0.4f - x) / 0.2f + (x > 0.8f) * (x - 0.8f) / 0.2f) + white_attenuation));
+	const auto green = static_cast<unsigned char>(255.0f * ((1 - white_attenuation) * ((x < 0.2f) * x / 0.2f + (x >= 0.2f && x <= 0.6f) + (x > 0.6f && x < 0.8f) * (0.8f - x) / 0.2f) + white_attenuation));
+	const auto blue = static_cast<unsigned char>(255.0f * ((1 - white_attenuation) * ((x > 0.4f && x < 0.6f) * (x - 0.4f) / 0.2f + (x >= 0.6f)) + white_attenuation));
+	return { red, green, blue, 255 };
 }
 
 // Loads the textures
@@ -614,6 +636,9 @@ void GUI::load_resources() {
 	SetWindowIcon(_icon);
 	UnloadImage(_icon);
 
+	// Grogros
+	_grogros_image = LoadImage("resources/images/grogros_zero.png");
+
 	// Curseur
 	_cursor_image = LoadImage("resources/images/cursor_new.png");
 
@@ -647,6 +672,14 @@ void GUI::resize_GUI() {
 		if (_piece_textures[i].id != 0) UnloadTexture(_piece_textures[i]);
 		_piece_textures[i] = texture;
 	}
+
+	// Grogros
+	Image grogros_copy = ImageCopy(_grogros_image);
+	const int grogros_size = static_cast<int>(26.0f * _ui.page.scale);
+	ImageResize(&grogros_copy, grogros_size, grogros_size);
+	if (_grogros_texture.id != 0) UnloadTexture(_grogros_texture);
+	_grogros_texture = LoadTextureFromImage(grogros_copy);
+	UnloadImage(grogros_copy);
 
 	// Curseur
 	Image cursor_copy = ImageCopy(_cursor_image);
@@ -1534,7 +1567,9 @@ void GUI::update_snapshot(bool heavy) {
 				(int)child_link._chosen_iterations,
 				(int)child->_iterations,
 				move == s.best_move,
-				child->_deep_evaluation._value
+				move == s.best_eval_move,
+				child->_deep_evaluation._value,
+				child->_deep_evaluation.shown()._avg_score
 			});
 		}
 		// Buffer occupancy for the panel (bug #1 viz). O(1) reads of the
