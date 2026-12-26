@@ -1128,27 +1128,38 @@ bool GUI::play_move_keep(Move move)
 				return false;
 			}
 
-			// Former root: detached further down (replaced by next_root), not reused
-			// in place -> to be recycled explicitly (approach B).
+			// Former root: replaced by next_root. In the DAG the position can come back below
+			// next_root (or below a dropped move): the node is then still linked, and stays
+			// in the graph with its children.
 			Node* const old_root = _root_exploration_node;
+			const bool still_linked = old_root->_parent_count > 0;
 			const auto t_detach = std::chrono::steady_clock::now();
 
 			// Non-played subtrees: detached here, freed by the worker (O(root children) on this thread)
 			const size_t pending_before = _deferred_free.pending.size();
-			_deferred_free.detach_children(_root_exploration_node, &move);
-			debug_log("[play_move_keep] deferred %d subtrees (pending %d)",
-				(int)(_deferred_free.pending.size() - pending_before), (int)_deferred_free.pending.size());
+			if (still_linked)
+				_deferred_free.pending.push_back(old_root); // the worker frees what next_root does not reach
+			else
+				_deferred_free.detach_children(old_root, &move);
+			debug_log("[play_move_keep] deferred %d subtrees (pending %d), old root %s",
+				(int)(_deferred_free.pending.size() - pending_before), (int)_deferred_free.pending.size(), still_linked ? "still linked" : "recycled");
 
 			// Save positions history BEFORE reset (reset clears it)
-			auto saved_positions_history = _root_exploration_node->_board->_positions_history;
+			auto saved_positions_history = old_root->_board->_positions_history;
 
-			// Reset the node (non-recursive): clears fields, resets board
-			// internally, and clears _children.  Do NOT call reset_board()
-			// explicitly — Node::reset already handles it.
-			_root_exploration_node->reset(false);
+			if (still_linked) {
+				// Only the root carries the history of the game
+				old_root->_board->_positions_history.clear();
+			}
+			else {
+				// Reset the node (non-recursive): clears fields, resets board
+				// internally, and clears _children.  Do NOT call reset_board()
+				// explicitly — Node::reset already handles it.
+				old_root->reset(false);
+				next_root->_parent_count--;
+			}
 
 			// Update the search node
-			next_root->_parent_count--;
 			_root_exploration_node = next_root;
 
 			// Reassign _board BEFORE recycling the old root so that _board
@@ -1174,7 +1185,8 @@ bool GUI::play_move_keep(Move move)
 
 			// Former root, now orphaned (next_root is the new root):
 			// recycling of its node + board (B_R), distinct from next_root.
-			recycle_detached_node(old_root);
+			if (!still_linked)
+				recycle_detached_node(old_root);
 			debug_log("[play_move_keep] timing detach_siblings=%.1fms", ms_since(t_detach));
 			//_root_exploration_node->_board = &_board;
 		}

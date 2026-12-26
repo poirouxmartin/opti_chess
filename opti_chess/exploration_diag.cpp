@@ -777,12 +777,22 @@ int refresh_graph_values(Node* root, const PositionHistory& game_history) {
 		Node* n = nodes[i];
 		if (!g.terminal[i] && n->_deep_evaluation._value != value[i]) {
 			Evaluation& e = n->_deep_evaluation;
+			const bool was_certain = 10 * abs(e._value) > mate_value || (e._winnable_white == 0.0f && e._winnable_black == 0.0f);
 			e._value = value[i];
 			// A mate value is certain (same as tt_fixup_derived); other values keep their uncertainty
 			if (10 * abs(e._value) > mate_value) {
 				e._uncertainty = 0.0f;
 				e._winnable_white = e._value > 0 ? 1.0f : 0.0f;
 				e._winnable_black = e._value < 0 ? 1.0f : 0.0f;
+			}
+			// The value was a draw or a mate copied from a descendant, with its winning chances
+			// (0/0, or one side only): they say nothing of the new value, and kept it at an average
+			// score of 0.5. Back to those of the position itself.
+			else if (was_certain && n->_static_evaluation._evaluated) {
+				e._uncertainty = n->_static_evaluation._uncertainty;
+				e._tt_uncertainty = n->_static_evaluation._tt_uncertainty;
+				e._winnable_white = n->_static_evaluation._winnable_white;
+				e._winnable_black = n->_static_evaluation._winnable_black;
 			}
 			n->_deep_evaluation.get_WDL();
 			n->_deep_evaluation.get_average_score();
@@ -2094,6 +2104,8 @@ bool DeferredFree::drain(Node* live_root, const std::atomic<bool>* running) {
 		for (Node* child : pending) {
 			if (sweep && child >= base && child < base + monte_node_buffer._length)
 				continue;
+			if (child->_parent_count > 0)
+				continue; // a former root still linked: not ours to free
 			child->reset(true); // other arena: the sweep does not see it
 			recycle_detached_node(child);
 		}

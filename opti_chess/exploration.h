@@ -584,6 +584,8 @@ void recycle_detached_node(Node* node);
 // on its thread (O(root children)) and its worker drains before searching.
 // The owner serialises detach/drain with any search on these arenas.
 struct DeferredFree {
+	// Dropped subtrees, and former roots the graph still links to: the sweep frees them only
+	// if the live root does not reach them
 	std::vector<Node*> pending;
 	// Nodes found unreachable by a drain that was stopped, still to be freed
 	std::vector<Node*> dead;

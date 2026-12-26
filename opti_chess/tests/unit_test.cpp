@@ -7966,6 +7966,95 @@ TEST(GuiMovePerf, DrainStopsForTheNextMove) {
 	g_tt_node_dag = false;
 }
 
+// Consistency of the search graph under `root`: every link leads to a live node holding the position
+// its move gives, and every parent count is the number of links to the node
+struct GraphCheck {
+	int nodes = 0, links = 0, dead = 0, wrong_position = 0, wrong_count = 0;
+	bool sound() const { return dead + wrong_position + wrong_count == 0; }
+};
+static GraphCheck check_search_graph(Node* root) {
+	GraphCheck r;
+	std::unordered_map<Node*, int> refs{ { root, 0 } };
+	std::vector<Node*> stack{ root };
+	while (!stack.empty()) {
+		Node* const n = stack.back(); stack.pop_back();
+		r.nodes++;
+		for (auto const& [m, link] : n->_children) {
+			Node* const c = link._node;
+			if (c == nullptr) continue;
+			r.links++;
+			if (!c->_is_active || c->_board == nullptr) { r.dead++; continue; }
+			Board expected = *n->_board;
+			expected.make_move(m, false, true);
+			if (!(expected == *c->_board)) r.wrong_position++;
+			const auto [it, first] = refs.emplace(c, 0);
+			it->second++;
+			if (first) stack.push_back(c);
+		}
+	}
+	for (auto const& [n, count] : refs) if (n->_parent_count != count) r.wrong_count++;
+	return r;
+}
+
+// Fine #70 played move by move: the kings come back to positions of the game, so nodes below the new
+// root still link to the old one. play_move_keep recycled it all the same: those links read a value
+// of 0, then whatever position was built in the freed slot
+TEST(GuiMoveTree, PlayedMovesKeepTheGraphSound) {
+	const PoolSizing prev_sizing = g_shared_pool_sizing;
+	const bool prev_set = g_shared_pool_sizing_set, prev_dag = g_tt_node_dag, prev_tt = g_tt_main_search, prev_abort = g_search_abort;
+	g_shared_pool_sizing.board_length = 200000;
+	g_shared_pool_sizing.node_length = 200000;
+	g_shared_pool_sizing.tt_length = 50000;
+	g_shared_pool_sizing_set = true;
+	g_tt_node_dag = true;
+	g_tt_main_search = false;
+	GUI* const gui = new GUI();
+	// Own thread = own (small) arenas: the ones of the other tests are left alone
+	std::thread ui([gui] {
+		static Evaluator evaluator;
+		gui->init_buffers();
+		Board start;
+		start.from_fen("8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1");
+		ASSERT_TRUE(gui->install_position(start));
+		gui->_game_tree = GameTree(*gui->_board);
+		int kept_roots = 0;
+		for (const char* uci : { "a1b1", "a7b8", "b1c2", "b8c7", "c2b3", "c7b7", "b3c2" }) {
+			// The worker's part, on this thread: frees the dropped subtrees, then searches
+			auto search = [&] {
+				g_search_abort.store(false, std::memory_order_release);
+				node_map.clear(); transposition_table.clear();
+				ASSERT_TRUE(gui->_deferred_free.drain(gui->_root_exploration_node));
+				gui->_root_exploration_node->grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 2000, 10);
+			};
+			search();
+			Node* const old_root = gui->_root_exploration_node;
+			Move move;
+			for (auto const& [m, link] : old_root->_children)
+				if (move_to_uci(*gui->_board, m) == uci) move = m;
+			ASSERT_FALSE(move.is_null_move()) << uci << " not searched";
+			ASSERT_TRUE(gui->play_move_keep(move)) << uci;
+			const GraphCheck played = check_search_graph(gui->_root_exploration_node);
+			search();
+			const GraphCheck searched = check_search_graph(gui->_root_exploration_node);
+			cout << "  " << uci << " nodes " << searched.nodes << " links " << searched.links << " | played: dead " << played.dead
+				<< " | searched: dead " << searched.dead << " wrong position " << searched.wrong_position << " wrong count " << searched.wrong_count << endl;
+			EXPECT_EQ(played.dead, 0) << uci;
+			EXPECT_EQ(played.wrong_position, 0) << uci;
+			EXPECT_TRUE(searched.sound()) << uci;
+			EXPECT_EQ(monte_node_buffer._length - (int)monte_node_buffer._free_indices.size(), searched.nodes) << uci << ": every used slot is in the graph";
+			if (old_root->_is_active && old_root->_parent_count > 0) kept_roots++;
+		}
+		EXPECT_GT(kept_roots, 0) << "the line must come back to a former root";
+	});
+	ui.join();
+	delete gui;
+	g_shared_pool_sizing = prev_sizing;
+	g_shared_pool_sizing_set = prev_set;
+	g_tt_node_dag = prev_dag;
+	g_tt_main_search = prev_tt;
+	g_search_abort = prev_abort;
+}
+
 // CTRL-P held _tree_mutex while it waited for the worker, which needs that mutex
 // to search: the puzzle never started and the window stayed in the puzzle loop
 TEST(GuiPuzzle, PuzzleRunSearchesAndReturns) {
@@ -8398,6 +8487,74 @@ TEST(GraphGame, RefreshPropagatesExactValue) {
     EXPECT_EQ(a._deep_evaluation._value, 300);
     EXPECT_EQ(b._deep_evaluation._value, 100);
     root._children.clear(); // the children live on the stack: no recycling through the root
+}
+
+// A node that held a draw or a mate copied from a descendant also held its winning chances (0/0, or
+// one side only). When the refresh gave it an ordinary value those stayed: +300 with an average score
+// of 0.5. The fields of the position itself come back.
+TEST(GraphGame, RefreshDropsTheChancesOfACertainResult) {
+    Board root_board; root_board.from_fen("4k3/8/8/8/8/8/8/R3K3 w - - 0 1");
+    Board a_board; a_board.from_fen("R3k3/8/8/8/8/8/8/4K3 b - - 1 1");
+    Node root(&root_board);
+    Node a(&a_board);
+    auto set_eval = [](Evaluation& e, int value, float unc, float ww, float wb) {
+        e._value = value; e._uncertainty = unc; e._winnable_white = ww; e._winnable_black = wb;
+        e._evaluated = true; e.get_WDL(); e.get_average_score();
+    };
+    set_eval(root._static_evaluation, 50, 0.3f, 0.8f, 0.6f);
+    root.add_child(&a, Move(0, 0, 7, 0));
+    PositionHistory history;
+    const int mate = mate_value - 1000;
+    struct { int from; float ww, wb; int to; } const cases[] = {
+        { 0, 0.0f, 0.0f, 300 }, { 0, 0.0f, 0.0f, -300 }, { -mate, 0.0f, 1.0f, 300 }, { mate, 1.0f, 0.0f, -300 },
+    };
+    for (const auto& c : cases) {
+        set_eval(root._deep_evaluation, c.from, 0.0f, c.ww, c.wb);
+        set_eval(a._deep_evaluation, c.to, 0.2f, 0.6f, 0.6f);
+        EXPECT_EQ(refresh_graph_values(&root, history), 2);
+        Evaluation expected; set_eval(expected, c.to, 0.3f, 0.8f, 0.6f);
+        EXPECT_EQ(root._deep_evaluation._value, c.to);
+        EXPECT_FLOAT_EQ(root._deep_evaluation._avg_score, expected._avg_score) << c.from << " -> " << c.to;
+        EXPECT_FLOAT_EQ(root._deep_evaluation._wdl.draw_chance, expected._wdl.draw_chance) << c.from << " -> " << c.to;
+    }
+    root._children.clear(); // the child lives on the stack: no recycling through the root
+}
+
+// Same defect in a search: on Fine #70 1.Kb1 was worth +138 with an average score of 0.5, and more
+// than a hundred winning nodes read as dead draws, which starved them of visits
+TEST(GraphGame, NoWinningNodeKeepsTheChancesOfADraw) {
+    static Evaluator evaluator;
+    if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
+    if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
+    const bool prev_dag = g_tt_node_dag;
+    g_tt_node_dag = true;
+    for (const char* fen : { "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1", "8/k7/3p4/p2P1p2/P2P1P2/8/8/1K6 b - - 1 1" }) {
+        monte_node_buffer.reset(); monte_board_buffer.reset();
+        node_map.clear(); transposition_table.clear();
+        Board b;
+        b.from_fen(fen);
+        Node root(&b);
+        root.grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 5000, 10, nullptr, nullptr, 0);
+        std::unordered_set<const Node*> seen{ &root };
+        std::vector<const Node*> todo{ &root };
+        int stale = 0, searched = 0;
+        while (!todo.empty()) {
+            const Node* const n = todo.back(); todo.pop_back();
+            for (auto const& [m, link] : n->_children)
+                if (link._node != nullptr && seen.insert(link._node).second) todo.push_back(link._node);
+            if (n->_iterations <= 1 || n->_is_terminal) continue;
+            searched++;
+            const Evaluation& e = n->_deep_evaluation;
+            if (e._value != 0 && e._winnable_white == 0.0f && e._winnable_black == 0.0f) stale++;
+        }
+        cout << "  " << fen << " searched nodes " << searched << " stale " << stale << endl;
+        EXPECT_GT(searched, 500);
+        EXPECT_EQ(stale, 0) << fen;
+        recycle_detached_node(&root);
+    }
+    monte_node_buffer.reset(); monte_board_buffer.reset();
+    node_map.clear();
+    g_tt_node_dag = prev_dag;
 }
 
 // A node the search never expanded keeps the value of its own quiescence: the refresh does not walk
