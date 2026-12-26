@@ -309,18 +309,6 @@ void update_text_box(TextBox& text_box) {
 	}
 }
 
-// Draws a text box
-void draw_text_box(const TextBox& text_box) {
-	const Rectangle rect = { text_box.x, text_box.y, text_box.width, text_box.height };
-	DrawRectangleRec(rect, text_box.main_color);
-
-	//Vector2 text_dimensions = MeasureTextEx(textBox.text_font, textBox.text.c_str(), textBox.text_size, font_spacing * textBox.text_size); // for centred drawing
-	const float text_x = text_box.x + text_box.text_size / 2;
-	const float text_y = text_box.y + text_box.text_size / 4;
-	DrawTextEx(text_box.text_font, text_box.text.c_str(), { text_x, text_y }, text_box.text_size, main_GUI._font_spacing * text_box.text_size, text_box.text_color);
-}
-
-
 string Board::evaluation_to_string(int eval) const {
 	string eval_string = "";
 

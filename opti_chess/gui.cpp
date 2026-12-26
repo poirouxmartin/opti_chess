@@ -471,17 +471,20 @@ void GUI::draw_exploration_arrows()
 		}
 	}
 
-	// Draw the arrows using snapshot data
-	for (const Move move : iterated_moves_vector) {
-		// Find the arrow entry in the snapshot
-		auto it = std::find_if(_tree_snapshot.arrows.begin(), _tree_snapshot.arrows.end(),
-			[&](const TreeSnapshot::ArrowEntry& e) { return e.move == move; });
-		if (it == _tree_snapshot.arrows.end())
-			continue;
+	// Draw the arrows using snapshot data: every line first, so that none hides an evaluation
+	for (const bool ends : { false, true })
+		for (const Move move : iterated_moves_vector) {
+			// Find the arrow entry in the snapshot
+			auto it = std::find_if(_tree_snapshot.arrows.begin(), _tree_snapshot.arrows.end(),
+				[&](const TreeSnapshot::ArrowEntry& e) { return e.move == move; });
+			if (it == _tree_snapshot.arrows.end())
+				continue;
 
-		const int mate = _root_exploration_node->_board->is_eval_mate(it->eval_value);
-		draw_arrow(move, _tree_snapshot.board_player, move_color(it->chosen_iterations, _tree_snapshot.iterations, it->child_iterations == 0), -1.0f, true, it->eval_avg_score, mate, it->is_best_move, it->is_best_eval_move);
-	}
+			if (ends)
+				draw_arrow_end(move, it->is_best_move, eval_label(it->eval_value, _root_exploration_node->_board->is_eval_mate(it->eval_value), 1));
+			else
+				draw_arrow_line(move, it->is_best_move);
+		}
 }
 
 // Returns the square matching a position in the GUI
@@ -507,118 +510,48 @@ int GUI::orientation_index(const int i) const {
 	return 7 - i;
 }
 
-// Draws the arrow of a move
-void GUI::draw_arrow(const Move move, const bool player, Color c, float thickness, const bool use_value, const float avg_score, const int mate, const bool is_most_explored, const bool is_best_eval)
-{
-	const uint8_t start_row = move.start_row;
-	const uint8_t start_col = move.start_col;
-	const uint8_t end_row = move.end_row;
-	const uint8_t end_col = move.end_col;
-
-	if (thickness == -1.0f)
-		thickness = _arrow_thickness;
-
-	const float x1 = _board_padding_x + _tile_size * orientation_index(start_col) + _tile_size / 2;
-	const float y1 = _board_padding_y + _tile_size * orientation_index(7 - start_row) + _tile_size / 2;
-	const float x2 = _board_padding_x + _tile_size * orientation_index(end_col) + _tile_size / 2;
-	const float y2 = _board_padding_y + _tile_size * orientation_index(7 - end_row) + _tile_size / 2;
-
-	// Transparence nulle
-	//c.a = 255;
-
-	int d_row = end_row - start_row;
-	int d_col = end_col - start_col;
-
-	bool is_knight_move = (abs(d_row) == 2 && abs(d_col) == 1) || (abs(d_row) == 1 && abs(d_col) == 2);
-
-	// Outline for the most explored move
-	if (is_most_explored) {
-		if (is_knight_move)
-			draw_line_bezier(x1, y1, x2, y2, thickness * 1.4f, BLACK);
-		else
-			draw_line_ex(x1, y1, x2, y2, thickness * 1.4f, BLACK);
-		draw_circle(x1, y1, thickness * 1.2f, BLACK);
-		draw_circle(x2, y2, thickness * 2.0f * 1.1f, BLACK);
-	}
-	
-	// Outline for the move with the best evaluation
-	if (is_best_eval) {
-		if (is_knight_move)
-			draw_line_bezier(x1, y1, x2, y2, thickness * 1.4f, WHITE);
-		else
-			draw_line_ex(x1, y1, x2, y2, thickness * 1.4f, WHITE);
-		draw_circle(x1, y1, thickness * 1.2f, WHITE);
-		draw_circle(x2, y2, thickness * 2.0f * 1.1f, WHITE);
-	}
-
-	// "Arrow"
-	if (is_knight_move)
-		draw_line_bezier(x1, y1, x2, y2, thickness, c);
-	else
-		draw_line_ex(x1, y1, x2, y2, thickness, c);
-	draw_circle(x1, y1, thickness, c);
-	draw_circle(x2, y2, thickness * 2.0f, c);
-
-	// Add a value to the arrow
-	if (use_value) {
-
-		// Value to display
-		char v[5];
-		string eval;
-
-		if (mate != 0) {
-			if (mate * (player ? 1 : -1) > 0)
-				eval = "+";
-			else
-				eval = "-";
-			eval += "M";
-			eval += to_string(abs(mate));
-			snprintf(v, sizeof(v), eval.c_str());
-		}
-		else {
-			if (_display_win_chances) {
-				sprintf_s(v, "%d", float_to_int(100.0f * (player ? avg_score : 1.0f - avg_score)));
-			}
-		}
-
-		float size = thickness * 1.85f;
-		const float max_size = thickness * 3.25f;
-		float width = MeasureTextEx(_text_font, v, size, _font_spacing * size).x;
-		if (width > max_size) {
-			size = size * max_size / width;
-			width = MeasureTextEx(_text_font, v, size, _font_spacing * size).x;
-		}
-		const float height = MeasureTextEx(_text_font, v, size, _font_spacing * size).y;
-
-		Color t_c = ColorAlpha(BLACK, static_cast<float>(c.a) / 255.0f);
-		DrawTextEx(_text_font, v, { x2 - width / 2.0f, y2 - height / 2.0f }, size, _font_spacing * size, BLACK);
-	}
-
-	// Add the arrow to the vector
-	_grogros_arrows.push_back(move);
-
-	return;
+// Middle of a square, in pixels
+Vector2 GUI::square_center(const int row, const int col) const {
+	return { _board_padding_x + _tile_size * (orientation_index(col) + 0.5f), _board_padding_y + _tile_size * (orientation_index(7 - row) + 0.5f) };
 }
 
-// Colour of the arrow depending on the move (on its node count)
-Color GUI::move_color(const int explorations, const int total_explorations, bool is_quiescence) const {
-	// When there is no exploration, display in white
-	if (is_quiescence)
-		return GRAY;
+// Radius of the disc at the end of an arrow, relative to a square
+constexpr float ARROW_END = 0.24f;
 
-	const float x = static_cast<float>(explorations) / static_cast<float>(total_explorations);
+// Draws the line of an arrow
+void GUI::draw_arrow_line(const Move move, const bool best)
+{
+	const Vector2 from = square_center(move.start_row, move.start_col), to = square_center(move.end_row, move.end_col);
+	const Color c = best ? ColorAlpha(ui::ACCENT_TEXT, 0.95f) : ColorAlpha(ui::DIM, 0.7f);
 
-	// Attenuation factor towards white
-	const float white_attenuation = 0.3f;
+	const int d_row = abs(move.end_row - move.start_row), d_col = abs(move.end_col - move.start_col);
+	if (d_row + d_col == 3 && d_row != 0 && d_col != 0) // knight
+		draw_line_bezier(from.x, from.y, to.x, to.y, _arrow_thickness, c);
+	else {
+		// Up to the edge of the disc, which is translucent
+		const float length = max(1.0f, hypotf(to.x - from.x, to.y - from.y));
+		const float t = max(0.0f, 1.0f - _tile_size * ARROW_END / length);
+		draw_line_ex(from.x, from.y, from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, _arrow_thickness, c);
+	}
+}
 
-	const auto red = static_cast<unsigned char>(255.0f * ((1 - white_attenuation) * ((x <= 0.2f) + (x > 0.2f && x < 0.4f) * (0.4f - x) / 0.2f + (x > 0.8f) * (x - 0.8f) / 0.2f) + white_attenuation));
-	const auto green = static_cast<unsigned char>(255.0f * ((1 - white_attenuation) * ((x < 0.2f) * x / 0.2f + (x >= 0.2f && x <= 0.6f) + (x > 0.6f && x < 0.8f) * (0.8f - x) / 0.2f) + white_attenuation));
-	const auto blue = static_cast<unsigned char>(255.0f * ((1 - white_attenuation) * ((x > 0.4f && x < 0.6f) * (x - 0.4f) / 0.2f + (x >= 0.6f)) + white_attenuation));
+// Draws the end of an arrow: a disc with the evaluation
+void GUI::draw_arrow_end(const Move move, const bool best, const string& label)
+{
+	const Vector2 to = square_center(move.end_row, move.end_col);
+	const float radius = _tile_size * ARROW_END;
+	draw_circle(to.x, to.y, radius, ColorAlpha(best ? ui::ACCENT_TEXT : ui::DIM, 0.95f));
 
-	//unsigned char alpha = 100 + 155 * explorations / total_explorations;
-	const unsigned char alpha = 255;
+	float size = _tile_size * 0.23f;
+	Vector2 box = MeasureTextEx(_text_font, label.c_str(), size, 0.0f);
+	if (const float room = 1.8f * radius; box.x > room) {
+		size *= room / box.x;
+		box = MeasureTextEx(_text_font, label.c_str(), size, 0.0f);
+	}
+	DrawTextEx(_text_font, label.c_str(), { to.x - box.x / 2.0f, to.y - box.y / 2.0f }, size, 0.0f, ui::ON_ACCENT);
 
-	return { red, green, blue, alpha };
+	// A click on the end of an arrow plays its move
+	_grogros_arrows.push_back(move);
 }
 
 // Loads the textures
@@ -681,9 +614,6 @@ void GUI::load_resources() {
 	SetWindowIcon(_icon);
 	UnloadImage(_icon);
 
-	// Grogros
-	_grogros_image = LoadImage("resources/images/grogros_zero.png");
-
 	// Curseur
 	_cursor_image = LoadImage("resources/images/cursor_new.png");
 
@@ -693,10 +623,11 @@ void GUI::load_resources() {
 // Scales the images and the texts of the GUI to the right size
 void GUI::resize_GUI() {
 	if (_screen_width <= 0 || _screen_height <= 0) return; // minimized: keep the current textures
-	const int min_screen = min(_screen_height, _screen_width);
-	_board_size = _board_scale * min_screen;
-	_board_padding_y = (_screen_height - _board_size) / 4.0f;
-	_board_padding_x = (_screen_height - _board_size) / 8.0f;
+	_ui.load(_screen_width, _screen_height);
+	const Rectangle board = _ui.page.map({ 40.0f, 64.0f, 568.0f, 568.0f });
+	_board_size = board.width;
+	_board_padding_x = board.x;
+	_board_padding_y = board.y;
 
 	_tile_size = _board_size / 8.0f;
 	_piece_size = _tile_size * _piece_scale;
@@ -717,17 +648,6 @@ void GUI::resize_GUI() {
 		_piece_textures[i] = texture;
 	}
 
-	// Size of the text
-	_text_size = _board_size / 16.0f;
-
-	// Grogros
-	_grogros_size = _board_size / 16.0f;
-	Image grogros_copy = ImageCopy(_grogros_image);
-	ImageResize(&grogros_copy, static_cast<int>(_grogros_size), static_cast<int>(_grogros_size));
-	if (_grogros_texture.id != 0) UnloadTexture(_grogros_texture);
-	_grogros_texture = LoadTextureFromImage(grogros_copy);
-	UnloadImage(grogros_copy);
-
 	// Curseur
 	Image cursor_copy = ImageCopy(_cursor_image);
 	ImageResize(&cursor_copy, static_cast<int>(_cursor_size), static_cast<int>(_cursor_size));
@@ -736,7 +656,7 @@ void GUI::resize_GUI() {
 	UnloadImage(cursor_copy);
 
 	// Mini pieces (for the count of the pieces captured during the game)
-	_mini_piece_size = static_cast<int>(_text_size / 3);
+	_mini_piece_size = static_cast<int>(_board_size / 48.0f);
 	for (int i = 0; i < 12; i++) {
 		Image mini_piece_image = ImageCopy(_mini_piece_images[i]);
 		ImageResize(&mini_piece_image, _mini_piece_size, _mini_piece_size);
@@ -947,55 +867,6 @@ void GUI::draw_line_bezier(const float x1, const float y1, const float x2, const
 // Draws a texture from floating-point coordinates
 void GUI::draw_texture(const Texture& texture, const float pos_x, const float pos_y, const Color color) {
 	DrawTexture(texture, float_to_int(pos_x), float_to_int(pos_y), color);
-}
-
-// Displays the evaluation bar
-void GUI::draw_eval_bar(const float eval, WDL wdl, float avg_score, const string& text_eval, const float x, const float y, const float width, const float height, const float /*max_eval*/, const Color white, const Color gray, Color black, float max_height) {
-	const bool is_mate = text_eval.find('M') != -1;
-
-	// Maximum size of the bar
-	if (max_height == -1.0f)
-		max_height = 0.95f;
-
-	// Truncate the evaluation to 2 digits at most
-	// FIXME: this assumes the evaluation never goes above +100 (or +10000 in Grogros's equivalent)
-	string eval_text = is_mate ? text_eval : text_eval.substr(0, min(4, static_cast<int>(text_eval.size())));
-	if (eval_text[eval_text.size() - 1] == '.')
-		eval_text = eval_text.substr(0, eval_text.size() - 1);
-
-	const bool orientation = get_board_orientation();
-	if (orientation) {
-		draw_rectangle(x, y, width, height, black);
-		draw_rectangle(x, y + wdl.lose_chance * height, width, wdl.draw_chance * height, gray);
-		draw_rectangle(x, y + (1 - wdl.win_chance) * height, width, wdl.win_chance * height, white);
-	}
-	else {
-		draw_rectangle(x, y, width, height, black);
-		draw_rectangle(x, y + wdl.win_chance * height, width, wdl.draw_chance * height, gray);
-		draw_rectangle(x, y, width, wdl.win_chance * height, white);
-	}
-
-	const float y_margin = (1 - max_height) / 4;
-	const bool text_pos = (orientation ^ (eval < 0));
-	float t_size = width / 2;
-	Vector2 text_dimensions = MeasureTextEx(_text_font, eval_text.c_str(), t_size, _font_spacing);
-
-	// Width the text has to take up
-	float max_text_width = width * 0.9f;
-	if (text_dimensions.x > max_text_width)
-		t_size = t_size * max_text_width / text_dimensions.x;
-	text_dimensions = MeasureTextEx(_text_font, eval_text.c_str(), t_size, _font_spacing);
-
-	float text_pos_x = x + (width - text_dimensions.x) / 2.0f;
-	float text_pos_y = y + (y_margin + text_pos * (1.0f - y_margin * 2.0f)) * (height * 0.95f) - text_dimensions.y * text_pos;
-
-	DrawTextEx(_text_font, eval_text.c_str(), { text_pos_x, text_pos_y }, t_size, _font_spacing, (eval < 0) ? white : black);
-
-	// Average score
-	DrawTextEx(_text_font, score_string(avg_score).c_str(), { text_pos_x, text_pos_y + t_size }, t_size * 0.75f, _font_spacing, (eval < 0) ? white : black);
-
-	// Renormalized evaluation
-	DrawTextEx(_text_font, get_renormalized_evaluation(avg_score).c_str(), { text_pos_x, text_pos_y + 1.75f * t_size }, t_size * 0.75f, _font_spacing, (eval < 0) ? white : black);
 }
 
 // Removes the highlight from every square
@@ -1603,6 +1474,7 @@ void GUI::update_snapshot(bool heavy) {
 	if (!s.valid) {
 		s.nps = 0.0f;
 		s.ips = 0.0f;
+		s.lines.clear(); // rows of the previous position
 		s.snap_t0_clock = clock();
 		s.snap_base_node_allocs = g_node_allocs;
 		s.snap_base_iters = _root_exploration_node->_iterations.load(std::memory_order_relaxed);
@@ -1645,6 +1517,7 @@ void GUI::update_snapshot(bool heavy) {
 		if (heavy) {
 			s.main_depth = _root_exploration_node->get_main_depth(_alpha, _beta);
 			s.exploration_variants = _root_exploration_node->get_exploration_variants(_alpha, _beta);
+			s.lines = analysis_lines(*_root_exploration_node, s.best_move, s.best_eval_move);
 			s.tt_stats = transposition_table.stats_string();
 		}
 		if (!s.best_move.is_null_move()) {
@@ -1661,9 +1534,7 @@ void GUI::update_snapshot(bool heavy) {
 				(int)child_link._chosen_iterations,
 				(int)child->_iterations,
 				move == s.best_move,
-				move == s.best_eval_move,
-				child->_deep_evaluation._value,
-				child->_deep_evaluation.shown()._avg_score
+				child->_deep_evaluation._value
 			});
 		}
 		// Buffer occupancy for the panel (bug #1 viz). O(1) reads of the
@@ -1680,6 +1551,16 @@ void GUI::update_snapshot(bool heavy) {
 	}
 	std::lock_guard<std::mutex> lk(_snapshot_mutex);
 	_snapshot_published = s;
+}
+
+void GUI::complete_snapshot() {
+	std::lock_guard<std::mutex> lk(_snapshot_mutex);
+	TreeSnapshot& s = _snapshot_published;
+	const Node* root = _root_exploration_node;
+	if (!s.valid || root == nullptr || root->_board == nullptr) return;
+	s.main_depth = _root_exploration_node->get_main_depth(_alpha, _beta);
+	s.exploration_variants = _root_exploration_node->get_exploration_variants(_alpha, _beta);
+	s.lines = analysis_lines(*root, s.best_move, s.best_eval_move);
 }
 
 // UI thread: takes its own copy of the last published snapshot. The worker
@@ -2044,6 +1925,7 @@ void GUI::draw()
 
 	// Position of the mouse
 	_mouse_pos = GetMousePosition();
+	_ui.begin_frame(!_promotion_pending);
 
 	// Promotion picker open: this click either picks a piece or cancels
 	if (_promotion_pending && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -2055,7 +1937,11 @@ void GUI::draw()
 			cancel_promotion();
 	}
 
-	// If the mouse is clicked
+	// A click beside the board only drops the selection: it is for the panel
+	else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && get_pos_from_GUI(_mouse_pos.x, _mouse_pos.y).row == -1)
+		unselect();
+
+	// If the board is clicked
 	else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
 
 		// Remove the highlight from every square
@@ -2198,11 +2084,7 @@ void GUI::draw()
 
 	// *** AFFICHAGE ***
 
-	// Background colour
-	ClearBackground(_background_color);
-
-	// Number of FPS
-	DrawTextEx(_text_font, ("FPS : " + to_string(GetFPS())).c_str(), { _screen_width - 2 * _text_size, _text_size / 3 }, _text_size / 3, _font_spacing, _text_color);
+	ClearBackground(ui::BG);
 
 	// Board
 	draw_rectangle(_board_padding_x, _board_padding_y, _tile_size * 8, _tile_size * 8, _board_color_light);
@@ -2212,13 +2094,11 @@ void GUI::draw()
 			((i + j) % 2 == 1) && draw_rectangle(_board_padding_x + _tile_size * j, _board_padding_y + _tile_size * i, _tile_size, _tile_size, _board_color_dark);
 
 	// Coordinates on the board
-	for (int i = 0; i < 8; i++)
-		for (int j = 0; j < 8; j++) {
-			if (j == 0 + 7 * _board_orientation) // Chiffres
-				DrawTextEx(_text_font, to_string(i + 1).c_str(), { _board_padding_x + _text_size / 8, _board_padding_y + _tile_size * orientation_index(7 - i) + _text_size / 8 }, _text_size / 2, _font_spacing, ((i + j) % 2 == 1) ? _board_color_light : _board_color_dark);
-			if (i == 0 + 7 * _board_orientation) // Lettres
-				DrawTextEx(_text_font, _abc8.substr(j, 1).c_str(), { _board_padding_x + _tile_size * (orientation_index(j) + 1) - _text_size / 2, _board_padding_y + _tile_size * 8 - _text_size / 2 }, _text_size / 2, _font_spacing, ((i + j) % 2 == 1) ? _board_color_light : _board_color_dark);
-		}
+	for (int i = 0; i < 8; i++) {
+		const float tile = 568.0f / 8.0f;
+		_ui.text(to_string(orientation_index(7 - i) + 1), 44.0f, 64.0f + i * tile + 10.0f, Ui::Size::small, i % 2 == 0 ? _board_color_dark : _board_color_light, true);
+		_ui.text(_abc8.substr(orientation_index(i), 1), 40.0f + (i + 1) * tile - 4.0f, 64.0f + 568.0f - 10.0f, Ui::Size::small, i % 2 == 0 ? _board_color_light : _board_color_dark, true, Ui::Align::right);
+	}
 
 	// Highlight of the last played move
 	if (!_game_tree._current_node->_move.is_null_move()) {
@@ -2289,227 +2169,15 @@ void GUI::draw()
 	for (vector<int> arrow : _arrows_array)
 		draw_simple_arrow_from_coord(arrow[0], arrow[1], arrow[2], arrow[3], -1, _arrow_color);
 
-	// Titre
-	DrawTextEx(_text_font, "GROGROS CHESS", { _board_padding_x + _grogros_size / 2 + _text_size / 4.0f, _text_size / 4.0f }, _text_size / 1.25f, _font_spacing * _text_size / 1.25f, _text_color);
-
-	// Grogros
-	draw_texture(_grogros_texture, _board_padding_x, _text_size / 4.0f - _text_size / 5.6f, WHITE);
-
-	// Players of the game
-	int material = _board->material_difference();
-	string black_material = (material < 0) ? ("+" + to_string(-material)) : "";
-	string white_material = (material > 0) ? ("+" + to_string(material)) : "";
-
-	int t_size = static_cast<int>(_text_size / 3.0f);
-
-	int x_mini_piece = static_cast<int>(_board_padding_x + t_size * 4);
-	int y_mini_piece_black = static_cast<int>(_board_padding_y - t_size + (_board_size + 2 * t_size) * !_board_orientation);
-	int y_mini_piece_white = static_cast<int>(_board_padding_y - t_size + (_board_size + 2 * t_size) * _board_orientation);
-
-	// Noirs
-	DrawCircle(x_mini_piece - t_size * 3, y_mini_piece_black, t_size * 0.6f, _board_color_dark);
-	DrawTextEx(_text_font, _black_player.c_str(), { static_cast<float>(x_mini_piece - t_size * 2), static_cast<float>(y_mini_piece_black - t_size) }, static_cast<float>(t_size), _font_spacing* t_size, _text_color);
-	DrawTextEx(_text_font, black_material.c_str(), { static_cast<float>(x_mini_piece - t_size * 2), static_cast<float>(y_mini_piece_black + t_size / 6) }, static_cast<float>(t_size), _font_spacing* t_size, _text_color_info);
-
-	bool next = false;
-	for (int i = 1; i < 6; i++) {
-		for (int j = 0; j < _missing_w_material[i]; j++) {
-			DrawTexture(_mini_piece_textures[i - 1], x_mini_piece, y_mini_piece_black, WHITE);
-			x_mini_piece += _mini_piece_size / 2;
-			next = true;
-		}
-		if (next)
-			x_mini_piece += _mini_piece_size;
-		next = false;
-	}
-
-	x_mini_piece = static_cast<int>(_board_padding_x + t_size * 4);
-
-	// Blancs
-	DrawCircle(x_mini_piece - t_size * 3, y_mini_piece_white, t_size * 0.6f, _board_color_light);
-	DrawTextEx(_text_font, _white_player.c_str(), { static_cast<float>(x_mini_piece - t_size * 2), static_cast<float>(y_mini_piece_white - t_size) }, static_cast<float>(t_size), _font_spacing * t_size, _text_color);
-	DrawTextEx(_text_font, white_material.c_str(), { static_cast<float>(x_mini_piece - t_size * 2), static_cast<float>(y_mini_piece_white + t_size / 6) }, static_cast<float>(t_size), _font_spacing * t_size, _text_color_info);
-
-	for (int i = 1; i < 6; i++) {
-		for (int j = 0; j < _missing_b_material[i]; j++) {
-			DrawTexture(_mini_piece_textures[i - 1 + 6], x_mini_piece, y_mini_piece_white, WHITE);
-			x_mini_piece += _mini_piece_size / 2;
-			next = true;
-		}
-		if (next)
-			x_mini_piece += _mini_piece_size;
-		next = false;
-	}
-
-	// Clocks of the players
-	// Update of the clock
-	update_time();
-	float x_pad = _board_padding_x + _board_size - _text_size * 2;
-	Color time_colors[4] = { (_time && !_board->_player) ? BLACK : _dark_gray, (_time && !_board->_player) ? WHITE : LIGHTGRAY, (_time && _board->_player) ? WHITE : LIGHTGRAY, (_time && _board->_player) ? BLACK : _dark_gray };
-
-	// White's clock
-	if (!_white_time_text_box.active) {
-		_white_time_text_box.value = _time_white;
-		_white_time_text_box.text = clock_to_string(_white_time_text_box.value);
-	}
-	update_text_box(_white_time_text_box);
-	if (!_white_time_text_box.active) {
-		_time_white = _white_time_text_box.value;
-		_white_time_text_box.text = clock_to_string(_white_time_text_box.value);
-	}
-
-	// Position of the text
-	_white_time_text_box.set_rect(x_pad, _board_padding_y - _text_size / 2 * !_board_orientation + _board_size * _board_orientation, _board_padding_x + _board_size - x_pad, _text_size / 2);
-	_white_time_text_box.text_size = _text_size / 3;
-	_white_time_text_box.text_color = time_colors[3];
-	_white_time_text_box.text_font = _text_font;
-	_white_time_text_box.main_color = time_colors[2];
-	draw_text_box(_white_time_text_box);
-
-	// Black's clock
-	if (!_black_time_text_box.active) {
-		_black_time_text_box.value = _time_black;
-		_black_time_text_box.text = clock_to_string(_black_time_text_box.value);
-	}
-	update_text_box(_black_time_text_box);
-	if (!_black_time_text_box.active) {
-		_time_black = _black_time_text_box.value;
-		_black_time_text_box.text = clock_to_string(_black_time_text_box.value);
-	}
-
-	// Position of the text
-	_black_time_text_box.set_rect(x_pad, _board_padding_y - _text_size / 2 * _board_orientation + _board_size * !_board_orientation, _board_padding_x + _board_size - x_pad, _text_size / 2);
-	_black_time_text_box.text_size = _text_size / 3;
-	_black_time_text_box.text_color = time_colors[1];
-	_black_time_text_box.text_font = _text_font;
-	_black_time_text_box.main_color = time_colors[0];
-	draw_text_box(_black_time_text_box);
-
-	// FEN
-	_current_fen = _board->to_fen();
-	const char* fen = _current_fen.c_str();
-	DrawTextEx(_text_font, fen, { _text_size / 2, _board_padding_y + _board_size + _text_size * 3 / 2 }, _text_size / 3, _font_spacing * _text_size / 3, _text_color_blue);
-
-	// PGN
-	update_global_pgn();
-	slider_text(_global_pgn, _text_size / 2, _board_padding_y + _board_size + _text_size * 2, _screen_width - _text_size, _screen_height - (_board_padding_y + _board_size + _text_size * 2) - _text_size / 3, _text_size / 3, &_pgn_slider, _text_color);
-
-	// Grogros analysis
-	string monte_carlo_text = static_cast<string>(_grogros_analysis ? "STOP GrogrosZero-Auto (CTRL-H)" : "RUN GrogrosZero-Auto (CTRL-G)") + "\nCONTROLS (H)" + "\n\nSEARCH PARAMETERS\nalpha: " + to_string(_alpha) + "\nbeta: " + to_string(_beta) + "\ngamma : " + to_string(_gamma) + "\nq_depth : " + to_string(_quiescence_depth) + "\nTT main search : " + (_tt_main_search ? "true" : "false") + " (I)" + "\nTT node DAG : " + (_tt_node_dag ? "true" : "false") + " (O)"
-		+ "\n" + worker_status_text(_compute_running.load(std::memory_order_acquire),
-			_worker_blocked_full.load(std::memory_order_acquire),
-			_tree_snapshot.iterations);
-
-	// A GrogrosZero bot only moves while the clock runs: say so
-	if (!_time && (_white_player == _grogros_zero_name || _black_player == _grogros_zero_name))
-		monte_carlo_text += "\nBOT WAITS: start the clock (SPACE)";
-	
-	// If a search has happened (use snapshot for consistency; verdict =
-	// most-explored like the bench, not best-eval)
-	if (_tree_snapshot.valid && _drawing_arrows) {
-
-		Move best_move = _tree_snapshot.best_move;
-
-		if (best_move.is_null_move()) {
-			if (_promotion_pending)
-				draw_promotion_picker();
-			draw_texture(_cursor_texture, _mouse_pos.x - _cursor_size / 2, _mouse_pos.y - _cursor_size / 2, WHITE);
-			return;
-		}
-		Evaluation best_evaluation = _tree_snapshot.display_evaluation();
-
-		bool all_moves_explored = _tree_snapshot.children_count == _tree_snapshot.got_moves;
-
-		if (!all_moves_explored && ((_board->_player && _tree_snapshot.static_evaluation > best_evaluation) || (!_board->_player && _tree_snapshot.static_evaluation < best_evaluation))) {
-			best_evaluation = _tree_snapshot.static_evaluation;
-		}
-
-		int best_eval = best_evaluation._value;
-
-		string eval;
-		int mate = _board->is_eval_mate(best_eval);
-		if (mate != 0) {
-			eval += "M";
-			eval += to_string(abs(mate));
-		}
-
-		else
-			eval = to_string(best_eval);
-
-		_global_eval = static_cast<float>(best_eval);
-
-		stringstream stream;
-		stream << fixed << setprecision(2) << best_eval / 100.0f;
-		_global_eval_text = mate ? (best_eval > 0 ? "+" + eval : "-" + eval) : (best_eval > 0) ? "+" + stream.str() : stream.str();
-
-		// TODO
-		//float win_chance = get_winning_chances_from_eval(best_eval, _board->_player);
-		//if (!_board->_player)
-		//	win_chance = 1 - win_chance;
-		//string win_chances = "W/D/L: " + to_string(static_cast<int>(100 * win_chance)) + "/0/" + to_string(static_cast<int>(100 * (1 - win_chance))) + "\%";
-
-		//2bk1r2/4b1Qp/8/1P6/3P4/2p5/1q2NPPP/R1K2B1R w - - 1 26
-
-		_wdl = best_evaluation._wdl;
-
-		// For the static evaluation
-		if (!_board->_displayed_components) {
-			evaluate_position(true, true);
-		}
-		
-		int max_depth = _tree_snapshot.main_depth;
-		monte_carlo_text += "\n\nSTATIC EVAL\n" + _eval_components +
-			"\nTime: " + clock_to_string(_tree_snapshot.time_spent, true) +
-			"\nDepth: " + to_string(max_depth) +
-			"\nQdepth: " + (_tree_snapshot.iterations == 0 ? to_string(_tree_snapshot.quiescence_depth) : "N/A") +
-			"\nEval: " + ((best_eval > 0) ? static_cast<string>("+") : (mate != 0 ? static_cast<string>("-") : static_cast<string>(""))) + eval +
-			"\nConfidence: " + to_string(100 - (int)(100 * best_evaluation._uncertainty)) + "%" +
-			"\nWinnable: " + to_string(static_cast<int>(best_evaluation._winnable_white * 100)) + "% / " + to_string(static_cast<int>(best_evaluation._winnable_black * 100)) + "%" +
-			"\n" + _wdl.to_string() + "\nScore: " + score_string(best_evaluation._avg_score) +
-			"\nTree nodes: " + int_to_round_string(_tree_snapshot.nodes) + " (" + int_to_round_string(static_cast<int>(_tree_snapshot.nps)) + " N/s avg)" +
-			"\nIterations: " + int_to_round_string(_tree_snapshot.iterations) + " (" + int_to_round_string(static_cast<int>(_tree_snapshot.ips)) + " I/s avg)" +
-			"\nForced: " + (g_forced_every >= (1 << 30) ? static_cast<string>("OFF (Y/Z)") : (to_string(g_forced_every) + " (Y/Z)")) +
-			"\nFired: " + to_string((long long)g_forced_fired) +
-				"\n\n" + _tree_snapshot.tt_stats +
-			"\n" + buffer_status_text(_tree_snapshot.arena_boards_used, _tree_snapshot.arena_boards_cap,
-				_tree_snapshot.arena_nodes_used, _tree_snapshot.arena_nodes_cap,
-				_tree_snapshot.tt_used, _tree_snapshot.tt_cap, _tree_snapshot.nodemap_used);
-		
-		// Display of the GrogrosZero analysis parameters
-		slider_text(monte_carlo_text, _board_padding_x + _board_size + _text_size / 2, _text_size, _screen_width - _text_size - _board_padding_x - _board_size, _board_size * 9 / 16, _text_size / 4, &_monte_carlo_slider, _text_color);
-
-		// GrogrosZero analysis lines (snapshot: computed under lock in update_snapshot)
-		_exploration_variants = _tree_snapshot.exploration_variants;
-
-		// Display of the variations
-		slider_text(_exploration_variants, _board_padding_x + _board_size + _text_size / 2, _board_padding_y + _board_size * 9 / 16, _screen_width - _text_size - _board_padding_x - _board_size, _board_size / 2, _text_size / 3, &_variants_slider, _text_color);
-
-		// Display of the evaluation bar
-		draw_eval_bar(_global_eval, _wdl, _tree_snapshot.avg_score, _global_eval_text, _board_padding_x / 6, _board_padding_y, 2 * _board_padding_x / 3, _board_size, 800, _eval_bar_color_light, _eval_bar_color_gray, _eval_bar_color_dark);
-	}
-
-	// Display of the controls and other information
-	else {
-		// Touches
-		static string keys_information = "CTRL-G: Start GrogrosZero analysis\nCTRL-H: Stop GrogrosZero analysis\nY/Z: Cycle forced exploration (OFF/1024/256/64/16)\n\n";
-
-		// Binding chess.com
-		static string binding_information;
-		binding_information = "Binding chess.com:\n- Auto-click: " + (_click_bind ? static_cast<string>("enabled") : static_cast<string>("disabled")) + "\n- Binding mode: " + (_binding_full ? static_cast<string>("analysis") : _binding_solo ? static_cast<string>("play") : "none");
-
-		// Whole text
-		static string controls_information;
-		controls_information = "Controls:\n\n" + keys_information + binding_information;
-
-		// TODO: add a slider value
-		slider_text(controls_information, _board_padding_x + _board_size + _text_size / 2, _board_padding_y, _screen_width - _text_size - _board_padding_x - _board_size, _board_size, _text_size / 3, &_variants_slider, _text_color_info);
-	}
+	draw_panel();
 
 	// Promotion picker overlay (above the pieces)
 	if (_promotion_pending)
 		draw_promotion_picker();
-	// Display of the cursor
-	draw_texture(_cursor_texture, _mouse_pos.x - _cursor_size / 2, _mouse_pos.y - _cursor_size / 2, WHITE);
+
+	// The large cursor stays on the board: it would hide the buttons
+	if (get_pos_from_GUI(_mouse_pos.x, _mouse_pos.y).row != -1)
+		draw_texture(_cursor_texture, _mouse_pos.x - _cursor_size / 2, _mouse_pos.y - _cursor_size / 2, WHITE);
 }
 
 // Loads a position from a FEN

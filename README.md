@@ -60,7 +60,7 @@ If you only read one section, read this one — these are the problems the proje
 | **Exact DAG values** | Finite two-player game graph with draw on infinite play, solved by `solve_graph_game` (`graph_game.h`); the DAG search refreshes its stored values with it (`refresh_graph_values` in `exploration_diag.cpp`) |
 | **Move generation** | Legal generation from the array board with bitboards for attacks, pins and checks (`movegen.cpp`, `board.cpp`, `board_fen.cpp`) |
 | **Memory management** | Preallocated pools (`NodeBuffer`, `BoardBuffer`) — no heap allocation in the search hot path (`buffer.cpp`) |
-| **GUI** | raylib analysis board: variations, evaluation graph, game tree (`gui.cpp`) |
+| **GUI** | raylib analysis board: variations, evaluation graph, game tree (`gui.cpp`), tabs and mouse controls (`gui_panel.cpp`, `ui.cpp`) |
 | **Neural network** | Small MLP with random weights; not used by the evaluation (`neural_network.cpp`) |
 
 A deeper, implementation-level account lives in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
@@ -125,7 +125,18 @@ The engine has no configuration file and no UCI options. Search parameters, eval
 
 ## Controls
 
-OptiChess is driven from the keyboard once the board is open. The most useful bindings (key names are the ones raylib reads, which are physical QWERTY positions, so labels differ on other layouts; see `main_gui.h`):
+Everything can be done with the mouse. The board stays on the left; the panel on the right has four tabs, and every button shows its shortcut:
+
+| Tab | Content |
+|-----|---------|
+| Play (`F1`) | Who plays each side (Human or Zero), the clocks, start / pause / reset, new game |
+| Analysis (`F2`) | Analyze / stop, evaluation, search figures, the best lines, play best, clear; "Details" shows the full text report, the variations and the PGN |
+| Position (`F3`) | Paste / copy the FEN, copy the PGN, save / load, promote a line, puzzle test, screenshot, chess.com, follow a board on screen |
+| Settings (`F4`) | Arrows, boost, full screen, search options |
+
+The navigation buttons and "Flip" are always visible at the bottom of the panel. The interface is in English; `OPTI_LANG=fr` starts it in French.
+
+The most useful bindings (key names are the ones raylib reads, which are physical QWERTY positions, so labels differ on other layouts; see `main_gui.h`):
 
 | Key | Action |
 |-----|--------|
@@ -133,20 +144,23 @@ OptiChess is driven from the keyboard once the board is open. The most useful bi
 | `Ctrl` + `G` / `Ctrl` + `H` | Start / stop the automatic GrogrosZero search (background worker) |
 | `P` / `J` | Play the move GrogrosZero recommends (the most explored root move) |
 | `←` / `→` | Step backward / forward through the game tree |
+| `Home` / `End` | Go to the start of the game / the end of the line |
+| `F1` to `F4` | Open a tab |
 | `F` | Flip the board |
 | `V` | Load a FEN from the clipboard |
 | `X` / `C` | Copy the current FEN / PGN to the clipboard |
 | `E` | Print the full evaluation breakdown to the console |
 | `Space` | Start / stop the clock |
-| `Ctrl` + `↑` / `↓` | Toggle GrogrosZero as the white / black player |
+| Keypad `1` to `9` | Set both clocks to that many minutes |
+| `Ctrl` + `↑` / `↓` | Toggle GrogrosZero as the player at the top / bottom of the board |
 | `Del` | Delete the GrogrosZero search tree (the position and its history are kept) |
 | `I` / `O` | A/B toggle: TT in the main search (default off) / transposition DAG (default on) |
-| `H` | Toggle arrow drawing and the on-screen controls panel |
+| `H` | Show / hide the arrows and the chances bar |
 | `Y` / `Z` | Cycle forced exploration (round-robin on the least-visited child): off, every 1024, 256, 64, 16 refinements |
 | `T` | Run the built-in test suite (see below) |
 | `W` | Print the Zobrist key of the current position |
 | `Ctrl` + `T` | Locate a chessboard on screen and bind to it, reading it live (see below) |
-| `Ctrl` + `Q` | Toggle full binding: read every move of the game, not just the opponent's |
+| `Ctrl` + `Q` | Follow a board on screen (reads every move, never clicks), or stop following it |
 | `Ctrl` + `A` | Enable input injection: auto-play the engine's move on the bound board (Play-Computer games only, off by default) |
 
 ---
@@ -295,7 +309,9 @@ One test is order-dependent: `Puzzle.SessionAccumulation` passes when run alone 
     ├── zobrist.cpp/h        # Zobrist keys and transposition table
     ├── buffer.cpp/h         # Node and Board memory pools
     ├── game_tree.cpp/h      # Played variations, independent of the search tree
-    ├── gui.cpp/h            # raylib interface
+    ├── gui.cpp/h            # raylib interface: board, worker thread, snapshot
+    ├── gui_panel.cpp        # Tabs, player rows, chances bar
+    ├── ui.cpp/h, ui_text.h  # Widgets, colours, strings (EN/FR)
     ├── neural_network.cpp/h # Small MLP with random weights, not used by the evaluation
     ├── puzzle.cpp/h         # PuzzleRunner: headless search driver for tests and the CLI
     ├── stockfish_adapter.cpp/h  # Subprocess client to an external Stockfish
@@ -355,7 +371,7 @@ Most of the documentation is in English. Some source comments are still in Frenc
 
 ## Screenshots
 
-There is one analysis screen. The board carries the search's candidate moves as arrows scored by win rate; the right column holds the evaluation breakdown, the search and transposition-table statistics, and the ranked variations; the PGN of the game tree sits at the bottom. The three captures below are that same screen on three positions taken from the test suite (`tests.cpp`).
+The three captures below predate the tabbed panel: they show the former single analysis screen, on three positions taken from the test suite (`tests.cpp`). The board carries the search's candidate moves as arrows scored by win rate; the right column holds the evaluation breakdown, the search and transposition-table statistics, and the ranked variations; the PGN of the game tree sits at the bottom.
 
 **A tactical position — the search finds `1.Qxa7`, the move the suite expects here**
 
@@ -375,7 +391,7 @@ White to move at WDL `29/148/822` — 2.9% winning chances against 82.2% losing.
 
 The bishop on a2 is trapped in White's camp. The evaluator returns `+506` with WDL `887/101/10`, inside the `[300, 600]` band and the `[0.85, 0.95]` win-rate band that the evaluation test asserts for this position.
 
-> Captured from the current build with the in-app screenshot key (`TAB`).
+> Captured with the in-app screenshot key (`TAB`).
 
 ---
 

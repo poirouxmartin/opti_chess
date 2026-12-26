@@ -99,6 +99,7 @@ Conventions:
 | `OPTI_SEARCH_LINE` | `cli.cpp` (`search`) | unset | Space-separated UCI moves. Walks that line in the explored graph and prints each node. |
 | `OPTI_SOLVE_TRACE` | `cli.cpp` (`solve`) | off | Set: one `trace` line (best move, value) per 500-iteration chunk. |
 | `OPTI_NO_BROWSER` | `main_gui.h` | off | GUI. Set: `Q` logs `[url] ...` instead of opening the browser (used by `scripts/gui_drive.ps1`). |
+| `OPTI_LANG` | `ui_text.h` | `en` | GUI. `fr`: texts of the interface in French. |
 
 ## Tests and benchmarks
 

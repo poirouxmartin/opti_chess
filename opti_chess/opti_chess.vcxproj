@@ -255,9 +255,11 @@
     <ClCompile Include="exploration_diag.cpp" />
     <ClCompile Include="game_tree.cpp" />
     <ClCompile Include="gui.cpp" />
+    <ClCompile Include="gui_panel.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="neural_network.cpp" />
     <ClCompile Include="tests.cpp" />
+    <ClCompile Include="ui.cpp" />
     <ClCompile Include="useful_functions.cpp" />
     <ClCompile Include="windows_tests.cpp" />
     <ClCompile Include="zobrist.cpp" />
@@ -269,6 +271,8 @@
     <ClInclude Include="exploration.h" />
     <ClInclude Include="game_tree.h" />
     <ClInclude Include="gui.h" />
+    <ClInclude Include="ui.h" />
+    <ClInclude Include="ui_text.h" />
     <ClInclude Include="main_gui.h" />
     <ClInclude Include="neural_network.h" />
     <ClInclude Include="puzzle.h" />

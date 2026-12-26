@@ -58,6 +58,8 @@ add_executable(opti_chess
     exploration_diag.cpp
     game_tree.cpp
     gui.cpp
+    gui_panel.cpp
+    ui.cpp
     neural_network.cpp
     tests.cpp
     useful_functions.cpp
@@ -180,6 +182,8 @@ set(ENGINE_SOURCES
     exploration_diag.cpp
     game_tree.cpp
     gui.cpp
+    gui_panel.cpp
+    ui.cpp
     neural_network.cpp
     useful_functions.cpp
     windows_tests.cpp
@@ -216,6 +220,7 @@ add_executable(opti_chess_tests
     tests/unit_test.cpp
     tests/rules_test.cpp
     tests/uci_test.cpp
+    tests/gui_panel_test.cpp
 )
 target_link_libraries(opti_chess_tests PRIVATE engine_lib GTest::gtest_main)
 target_compile_features(opti_chess_tests PRIVATE cxx_std_20)
