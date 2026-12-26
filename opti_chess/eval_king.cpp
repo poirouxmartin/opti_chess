@@ -826,6 +826,19 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 	}
 
 
+	// A king is in danger only if the other side has enough material left to mate: the weakness fades
+	// out with that side's attacking potential (two rooks each: about 0.13, queens and rooks: above 0.4).
+	// Against Stockfish on 21000 positions, below 0.2 every part of the term is useless or points the
+	// wrong way, above it is right (docs/EVAL-OUTLIERS-2612.md).
+	constexpr float danger_min_potential = 0.1f;
+	constexpr float danger_full_potential = 0.3f;
+	const auto danger = [](const float attacking_potential) {
+		return clamp((attacking_potential - danger_min_potential) / (danger_full_potential - danger_min_potential), 0.0f, 1.0f);
+	};
+	w_king_weakness = static_cast<int>(w_king_weakness * danger(b_attacking_potential));
+	b_king_weakness = static_cast<int>(b_king_weakness * danger(w_attacking_potential));
+
+
 	// rnb1kb1r/pp2pppp/2p1q3/3n4/8/2N2N2/PPPPBPPP/R1BQ1RK1 w kq - 4 7 : test h3
 
 	//w_king_weakness = max_int(0, w_king_weakness);
