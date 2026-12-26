@@ -8696,6 +8696,26 @@ TEST(EvalKing, KingDangerNeedsMaterialToMate) {
 	EXPECT_EQ(king_term("r1b2bnr/pppp1k1p/2n2q2/8/5B2/2N2Q2/PPP3PP/R4RK1 b - - 2 12"), 240);
 }
 
+// A passed pawn is worth less while pieces remain: they stop it or trade for it. Four endings that
+// Stockfish 17.1 (depth 20) puts between -207 and +164 were read as won for the side with the passers.
+TEST(EvalPawnStructure, PassedPawnsWorthLessWithPieces) {
+	Evaluator evaluator;
+	auto value = [&](const char* fen) {
+		Board b;
+		b.from_fen(fen);
+		Evaluation e;
+		b.evaluate(&e, &evaluator, false, nullptr, false);
+		return e._value;
+	};
+	EXPECT_GT(value("8/2R2R2/4k1r1/4P2r/8/3KP2p/1pP5/8 w - - 0 41"), -700); // was -1037
+	EXPECT_GT(value("6k1/pR6/2n2K2/2P5/P1b4p/5P2/3p4/8 w - - 0 41"), -700); // was -994
+	EXPECT_LT(value("8/8/Pp6/3p4/1K4R1/3k4/2r5/8 w - - 0 54"), 400);        // was 544
+	EXPECT_GT(value("8/1pp1k3/4p3/6b1/7p/p1KR3P/8/8 w - - 0 54"), -500);    // was -685
+	// Pawn endings: nothing can stop a runner, unchanged
+	EXPECT_EQ(value("8/8/8/P7/8/5k2/8/K7 w - - 0 1"), 474);
+	EXPECT_EQ(value("8/5k2/8/2P5/8/6p1/1K6/8 w - - 0 1"), -225);
+}
+
 // Golden checksum of the full static evaluation (value, uncertainty, winnability, average
 // score) and of the sorted move order over fixed-seed random playouts, captured again on
 // 2026-12-25 with the refitted weights (docs/THREATS-2512.md, section 3).
