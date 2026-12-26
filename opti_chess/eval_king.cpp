@@ -835,8 +835,17 @@ int Board::get_king_safety(int activity_diff, float display_factor, const EvalCo
 	const auto danger = [](const float attacking_potential) {
 		return clamp((attacking_potential - danger_min_potential) / (danger_full_potential - danger_min_potential), 0.0f, 1.0f);
 	};
-	w_king_weakness = static_cast<int>(w_king_weakness * danger(b_attacking_potential));
-	b_king_weakness = static_cast<int>(b_king_weakness * danger(w_attacking_potential));
+	// A lone king facing a rook, a queen or a bishop and another minor piece is mated by driving it:
+	// the term gives the direction and stays whole.
+	const auto hunted = [this](const bool player) {
+		const uint64_t* attackers = _bitboards + (player ? 6 : 0);
+		return __popcnt64(_occupancies[player ? 0 : 1]) == 1 && ((attackers[w_rook] | attackers[w_queen]) ||
+			(attackers[w_bishop] && __popcnt64(attackers[w_bishop] | attackers[w_knight]) >= 2));
+	};
+	if (!hunted(true))
+		w_king_weakness = static_cast<int>(w_king_weakness * danger(b_attacking_potential));
+	if (!hunted(false))
+		b_king_weakness = static_cast<int>(b_king_weakness * danger(w_attacking_potential));
 
 
 	// rnb1kb1r/pp2pppp/2p1q3/3n4/8/2N2N2/PPPPBPPP/R1BQ1RK1 w kq - 4 7 : test h3

@@ -8691,6 +8691,8 @@ TEST(EvalKing, KingDangerNeedsMaterialToMate) {
 	// Two rooks each, about 0.13: a small part (was 218 and -110)
 	EXPECT_LT(abs(king_term("8/2R2R2/4k1r1/4P2r/8/3KP2p/1pP5/8 w - - 0 41")), 50);
 	EXPECT_LT(abs(king_term("5r1k/6p1/p1P1p3/1p6/4pr2/P3K3/3R4/2R5 b - - 0 1")), 50);
+	// A lone king against a rook: the term drives it to the edge, unchanged
+	EXPECT_EQ(king_term("4k3/8/4K3/8/8/8/8/R7 w - - 0 1"), 82);
 	// Queens and rooks on the board: unchanged
 	EXPECT_EQ(king_term("5rk1/6p1/pq1b3p/3p4/2p1n3/PP3N1P/4p1P1/RQR4K w - - 2 31"), -382);
 	EXPECT_EQ(king_term("r1b2bnr/pppp1k1p/2n2q2/8/5B2/2N2Q2/PPP3PP/R4RK1 b - - 2 12"), 240);
