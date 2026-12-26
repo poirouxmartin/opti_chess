@@ -8435,6 +8435,74 @@ TEST(GraphGame, RefreshPropagatesExactValue) {
     root._children.clear(); // the children live on the stack: no recycling through the root
 }
 
+// A node that held a draw or a mate copied from a descendant also held its winning chances (0/0, or
+// one side only). When the refresh gave it an ordinary value those stayed: +300 with an average score
+// of 0.5. The fields of the position itself come back.
+TEST(GraphGame, RefreshDropsTheChancesOfACertainResult) {
+    Board root_board; root_board.from_fen("4k3/8/8/8/8/8/8/R3K3 w - - 0 1");
+    Board a_board; a_board.from_fen("R3k3/8/8/8/8/8/8/4K3 b - - 1 1");
+    Node root(&root_board);
+    Node a(&a_board);
+    auto set_eval = [](Evaluation& e, int value, float unc, float ww, float wb) {
+        e._value = value; e._uncertainty = unc; e._winnable_white = ww; e._winnable_black = wb;
+        e._evaluated = true; e.get_WDL(); e.get_average_score();
+    };
+    set_eval(root._static_evaluation, 50, 0.3f, 0.8f, 0.6f);
+    root.add_child(&a, Move(0, 0, 7, 0));
+    PositionHistory history;
+    const int mate = mate_value - 1000;
+    struct { int from; float ww, wb; int to; } const cases[] = {
+        { 0, 0.0f, 0.0f, 300 }, { 0, 0.0f, 0.0f, -300 }, { -mate, 0.0f, 1.0f, 300 }, { mate, 1.0f, 0.0f, -300 },
+    };
+    for (const auto& c : cases) {
+        set_eval(root._deep_evaluation, c.from, 0.0f, c.ww, c.wb);
+        set_eval(a._deep_evaluation, c.to, 0.2f, 0.6f, 0.6f);
+        EXPECT_EQ(refresh_graph_values(&root, history), 2);
+        Evaluation expected; set_eval(expected, c.to, 0.3f, 0.8f, 0.6f);
+        EXPECT_EQ(root._deep_evaluation._value, c.to);
+        EXPECT_FLOAT_EQ(root._deep_evaluation._avg_score, expected._avg_score) << c.from << " -> " << c.to;
+        EXPECT_FLOAT_EQ(root._deep_evaluation._wdl.draw_chance, expected._wdl.draw_chance) << c.from << " -> " << c.to;
+    }
+    root._children.clear(); // the child lives on the stack: no recycling through the root
+}
+
+// Same defect in a search: on Fine #70 1.Kb1 was worth +138 with an average score of 0.5, and more
+// than a hundred winning nodes read as dead draws, which starved them of visits
+TEST(GraphGame, NoWinningNodeKeepsTheChancesOfADraw) {
+    static Evaluator evaluator;
+    if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
+    if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
+    const bool prev_dag = g_tt_node_dag;
+    g_tt_node_dag = true;
+    for (const char* fen : { "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1", "8/k7/3p4/p2P1p2/P2P1P2/8/8/1K6 b - - 1 1" }) {
+        monte_node_buffer.reset(); monte_board_buffer.reset();
+        node_map.clear(); transposition_table.clear();
+        Board b;
+        b.from_fen(fen);
+        Node root(&b);
+        root.grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 5000, 10, nullptr, nullptr, 0);
+        std::unordered_set<const Node*> seen{ &root };
+        std::vector<const Node*> todo{ &root };
+        int stale = 0, searched = 0;
+        while (!todo.empty()) {
+            const Node* const n = todo.back(); todo.pop_back();
+            for (auto const& [m, link] : n->_children)
+                if (link._node != nullptr && seen.insert(link._node).second) todo.push_back(link._node);
+            if (n->_iterations <= 1 || n->_is_terminal) continue;
+            searched++;
+            const Evaluation& e = n->_deep_evaluation;
+            if (e._value != 0 && e._winnable_white == 0.0f && e._winnable_black == 0.0f) stale++;
+        }
+        cout << "  " << fen << " searched nodes " << searched << " stale " << stale << endl;
+        EXPECT_GT(searched, 500);
+        EXPECT_EQ(stale, 0) << fen;
+        recycle_detached_node(&root);
+    }
+    monte_node_buffer.reset(); monte_board_buffer.reset();
+    node_map.clear();
+    g_tt_node_dag = prev_dag;
+}
+
 // A node the search never expanded keeps the value of its own quiescence: the refresh does not walk
 // the quiescence nodes below it. Once expanded (more than one visit) its children give its value.
 TEST(GraphGame, RefreshTakesUnexpandedNodesAsLeaves) {
