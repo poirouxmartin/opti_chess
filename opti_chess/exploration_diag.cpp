@@ -2094,6 +2094,8 @@ bool DeferredFree::drain(Node* live_root, const std::atomic<bool>* running) {
 		for (Node* child : pending) {
 			if (sweep && child >= base && child < base + monte_node_buffer._length)
 				continue;
+			if (child->_parent_count > 0)
+				continue; // a former root still linked: not ours to free
 			child->reset(true); // other arena: the sweep does not see it
 			recycle_detached_node(child);
 		}
