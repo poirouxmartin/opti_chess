@@ -8005,6 +8005,60 @@ TEST(GuiPuzzle, PuzzleRunSearchesAndReturns) {
 	g_search_abort = prev_abort;
 }
 
+// GrogrosZero against itself with 6 s each: it played one move per second whatever its clock
+// said (minimum time between two decisions), so it lost on time in short games. A move costs
+// at most a tenth of the clock (max_time_for_move)
+TEST(GuiMovePerf, BotMovesFollowItsClock) {
+	const PoolSizing prev_sizing = g_shared_pool_sizing;
+	const bool prev_set = g_shared_pool_sizing_set, prev_dag = g_tt_node_dag, prev_tt = g_tt_main_search, prev_abort = g_search_abort;
+	g_shared_pool_sizing.board_length = 50000;
+	g_shared_pool_sizing.node_length = 50000;
+	g_shared_pool_sizing.tt_length = 50000;
+	g_shared_pool_sizing_set = true;
+	// Never deleted: its worker thread runs until the process ends
+	GUI* const gui = new GUI();
+	int moves = 0;
+	double longest = 0.0;
+	// Own thread = own (small) arenas: the ones of the other tests are left alone
+	std::thread ui([gui, &moves, &longest] {
+		gui->init_buffers();
+		Board start;
+		start.from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+		ASSERT_TRUE(gui->install_position(start));
+		gui->_game_tree = GameTree(*gui->_board);
+		gui->_time_white = gui->_time_black = 6000;
+		gui->start_time();
+		bool white = gui->_board->_player;
+		const auto t0 = std::chrono::steady_clock::now();
+		auto turn = t0;
+		while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(6)) { // the frame loop of main_gui.h
+			if (!gui->_board->_game_over_checked) gui->_board->is_game_over(3);
+			if (gui->_board->_game_over_value != unterminated) break;
+			gui->grogros_analysis(0);
+			gui->play_grogros_zero_move();
+			gui->update_time();
+			if (gui->_board->_player != white) {
+				const auto now = std::chrono::steady_clock::now();
+				longest = max(longest, std::chrono::duration<double, std::milli>(now - turn).count());
+				turn = now;
+				white = !white;
+				moves++;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		gui->stop_compute(__FUNCTION__);
+	});
+	ui.join();
+	EXPECT_GE(moves, 12);
+	EXPECT_LT(longest, 900.0) << "a tenth of the clock is 600 ms";
+	cout << "moves " << moves << ", longest " << longest << " ms, clocks " << gui->_time_white << " / " << gui->_time_black << " ms" << endl;
+	g_shared_pool_sizing = prev_sizing;
+	g_shared_pool_sizing_set = prev_set;
+	g_tt_node_dag = prev_dag;
+	g_tt_main_search = prev_tt;
+	g_search_abort = prev_abort;
+}
+
 TEST(Puzzle, TempAutopsy16) {
     static Evaluator evaluator;
     const char* fen = "r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2b1/PqP3PP/7K w - - 0 25";

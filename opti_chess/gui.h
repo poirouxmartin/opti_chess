@@ -69,6 +69,10 @@ inline string buffer_status_text(long long boards_used, long long boards_cap,
 	return s;
 }
 
+// Minimum time (ms) between two full play decisions, which stop the search: a quarter of the
+// time budget of the move, so that a short clock is not spent waiting for the next check
+inline double play_check_period(const double budget_ms) { return min(1000.0, 0.25 * budget_ms); }
+
 // TODO: add const in a lot more places
 
 // GUI
@@ -299,9 +303,12 @@ public:
 	// mutation; the worker clears its hint maps when it changes. Plain
 	// counter (never written concurrently with a live worker).
 	long long _position_epoch = 0;
-	// Last full play evaluation (clock): caps play_grogros_zero_move stops
-	// at ~1Hz so analysis runs uninterrupted while the bot waits.
+	// Last full play evaluation on this position (clock, 0 = none yet): play_grogros_zero_move
+	// stops the search at most every play_check_period while the bot waits.
 	clock_t _last_play_eval = 0;
+	// Position the bot was last asked to play (_position_epoch) and since when (clock)
+	long long _play_epoch = -1;
+	clock_t _play_start_clock = 0;
 
 	// Snapshot of tree state for consistent display during background computation
 	// Filled by update_snapshot, copied by the UI thread once per frame (refresh_snapshot)
