@@ -50,7 +50,7 @@ void Ui::load(const int window_w, const int window_h) {
 	// The fonts are drawn at the size they are loaded: Latin-1, arrows of the key hints, ellipsis
 	std::vector<int> codepoints;
 	for (int c = 32; c < 256; c++) codepoints.push_back(c);
-	for (const int c : { 0x2013, 0x2019, 0x2026, 0x2190, 0x2191, 0x2192, 0x2193 }) codepoints.push_back(c);
+	for (const int c : { 0x153, 0x2013, 0x2019, 0x2026, 0x2190, 0x2191, 0x2192, 0x2193 }) codepoints.push_back(c);
 	const float dpi = std::max(1.0f, GetWindowScaleDPI().x);
 	const char* files[2] = { "resources/fonts/Montserrat-Medium.ttf", "resources/fonts/Montserrat-Bold.ttf" };
 	for (int bold = 0; bold < 2; bold++)

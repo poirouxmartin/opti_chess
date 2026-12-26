@@ -16,21 +16,21 @@
 
 namespace ui {
 	// Colours (dark theme only)
-	inline constexpr Color BG = { 15, 23, 42, 255 };
-	inline constexpr Color TILE = { 30, 41, 59, 255 };
-	inline constexpr Color TILE_RAISED = { 39, 52, 73, 255 };
-	inline constexpr Color LINE = { 51, 65, 85, 255 };
-	inline constexpr Color LINE_STRONG = { 71, 85, 105, 255 };
-	inline constexpr Color TEXT = { 226, 232, 240, 255 };
-	inline constexpr Color DIM = { 148, 163, 184, 255 };
-	inline constexpr Color ACCENT = { 217, 160, 102, 255 };
-	inline constexpr Color ACCENT_TEXT = { 240, 199, 154, 255 };
-	inline constexpr Color ON_ACCENT = { 29, 18, 6, 255 };
+	inline constexpr Color BG = { 25, 25, 25, 255 };
+	inline constexpr Color TILE = { 0, 0, 0, 255 };
+	inline constexpr Color TILE_RAISED = { 40, 28, 28, 255 };
+	inline constexpr Color LINE = { 85, 40, 40, 255 };
+	inline constexpr Color LINE_STRONG = { 130, 60, 60, 255 };
+	inline constexpr Color TEXT = { 255, 75, 75, 255 };
+	inline constexpr Color DIM = { 150, 150, 200, 255 };
+	inline constexpr Color ACCENT = { 255, 75, 75, 255 };
+	inline constexpr Color ACCENT_TEXT = { 255, 226, 76, 255 };
+	inline constexpr Color ON_ACCENT = { 0, 0, 0, 255 };
 	inline constexpr Color KNOB = { 255, 255, 255, 255 };
 	// Chances: White, draw, Black
 	inline constexpr Color CHANCE_WHITE = { 224, 206, 186, 255 };
 	inline constexpr Color CHANCE_DRAW = { 141, 128, 117, 255 };
-	inline constexpr Color CHANCE_BLACK = { 11, 15, 25, 255 };
+	inline constexpr Color CHANCE_BLACK = { 57, 50, 47, 255 };
 
 	// Radii
 	inline constexpr float R_TILE = 12.0f;

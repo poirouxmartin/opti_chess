@@ -119,7 +119,9 @@ bool GUI::is_zero(const bool white) const { return (white ? _white_player : _bla
 void GUI::draw_player_row(const bool white, const float y_mid) {
 	const string& name = white ? _white_player : _black_player;
 	const string& title = white ? _white_title : _black_title;
-	_ui.icon(title == "BOT" ? Icon::bot : Icon::user, 40.0f, y_mid, 20.0f, ui::TEXT);
+	const Rectangle dot = _ui.page.map({ 50.0f, y_mid, 11.0f, 0.0f });
+	draw_circle(dot.x, dot.y, dot.width, white ? _board_color_light : _board_color_dark);
+	_ui.icon(title == "BOT" ? Icon::bot : Icon::user, 43.0f, y_mid, 14.0f, white ? BLACK : WHITE);
 	const string shown = is_zero(white) ? "GrogrosZero" : name == "White" ? tr(Txt::white) : name == "Black" ? tr(Txt::black) : name;
 	const string fitted = _ui.ellipsis(shown, 260.0f, S::body, true);
 	_ui.text(fitted, 68.0f, y_mid, S::body, ui::TEXT, true);
@@ -155,6 +157,13 @@ void GUI::draw_player_row(const bool white, const float y_mid) {
 	_ui.text(clock_box.text, r.x + w / 2.0f, y_mid, S::body, to_move ? ui::ON_ACCENT : ui::TEXT, true, Al::center);
 }
 
+// Evaluation of the best line, or the static one while it is better and moves remain unexplored
+Evaluation GUI::shown_evaluation() const {
+	Evaluation best = _tree_snapshot.display_evaluation(), still = _tree_snapshot.static_evaluation;
+	const bool all_explored = _tree_snapshot.children_count == _tree_snapshot.got_moves;
+	return !all_explored && (_board->_player ? still > best : still < best) ? still : best;
+}
+
 // Everything around the board
 void GUI::draw_panel() {
 	update_time();
@@ -168,17 +177,14 @@ void GUI::draw_panel() {
 	// Evaluation of the position: hidden with the arrows (playing without help)
 	const bool analysed = _tree_snapshot.valid && !_tree_snapshot.best_move.is_null_move();
 	if (analysed) {
-		Evaluation shown = _tree_snapshot.display_evaluation();
-		Evaluation still = _tree_snapshot.static_evaluation;
-		const bool all_explored = _tree_snapshot.children_count == _tree_snapshot.got_moves;
-		if (!all_explored && (_board->_player ? still > shown : still < shown)) shown = still;
+		const Evaluation shown = shown_evaluation();
 		_global_eval = (float)shown._value;
 		_global_eval_text = eval_label(shown._value, _board->is_eval_mate(shown._value));
 		_wdl = shown._wdl;
 	}
-	const Rectangle bar = { 16.0f, 64.0f, 16.0f, 568.0f };
-	if (analysed && _drawing_arrows) _ui.chances(bar, _wdl.win_chance, _wdl.draw_chance, white_below);
-	else _ui.box(bar, 8.0f, ui::TILE, { 0, 0, 0, 0 });
+	const Rectangle bar = { 4.0f, 64.0f, 32.0f, 568.0f };
+	if (analysed && _drawing_arrows) draw_eval_bar(bar);
+	else _ui.box(bar, 0.0f, ui::TILE, { 0, 0, 0, 0 });
 
 	// Tabs
 	const pair<Icon, Txt> tabs[4] = { { Icon::play, Txt::play }, { Icon::chart, Txt::analysis }, { Icon::board, Txt::position }, { Icon::gear, Txt::settings } };
@@ -211,6 +217,49 @@ void GUI::draw_panel() {
 	if (clock() < _message_until || bot_waits)
 		_ui.text(_ui.ellipsis(tr(clock() < _message_until ? _message : Txt::bot_waits), to - from, S::small),
 			(from + to) / 2.0f, NAV_Y + BUTTON_H / 2.0f, S::small, ui::DIM, false, Al::center);
+
+	// Bottom of the page: FEN on the left, speed of the display and title on the right
+	constexpr float BOTTOM_Y = 703.0f;
+	const string title = "GROGROS CHESS";
+	const float title_x = PANEL_RIGHT - _ui.text_width(title, S::body, true);
+	_ui.text(title, title_x, BOTTOM_Y, S::body, ui::TEXT, true);
+	const Rectangle head = _ui.page.map({ title_x - 32.0f, BOTTOM_Y - 13.0f, 26.0f, 26.0f });
+	draw_texture(_grogros_texture, head.x, head.y, WHITE);
+	const string fps = "FPS: " + to_string(GetFPS());
+	const float fps_x = title_x - 48.0f - _ui.text_width("FPS: 000", S::small);
+	_ui.text(fps, fps_x, BOTTOM_Y, S::small, ui::TEXT);
+	_ui.text(_ui.ellipsis(_current_fen, fps_x - 52.0f, S::small), 40.0f, BOTTOM_Y, S::small, ui::DIM);
+}
+
+// The three figures are the evaluation, the expected score and the evaluation this score stands for
+void GUI::draw_eval_bar(const Rectangle& bar) {
+	const Rectangle r = _ui.page.map(bar);
+	const bool white_below = _board_orientation;
+	draw_rectangle(r.x, r.y, r.width, r.height, ui::CHANCE_BLACK);
+	const float white_h = _wdl.win_chance * r.height, draw_h = _wdl.draw_chance * r.height;
+	draw_rectangle(r.x, white_below ? r.y + r.height - white_h : r.y, r.width, white_h, ui::CHANCE_WHITE);
+	draw_rectangle(r.x, white_below ? r.y + r.height - white_h - draw_h : r.y + white_h, r.width, draw_h, ui::CHANCE_DRAW);
+
+	// At the end of the side that is better, in the colour of the other one
+	const bool white_better = _global_eval >= 0.0f, at_bottom = white_better == white_below;
+	const float avg = _tree_snapshot.avg_score;
+	const string figures[3] = { _global_eval_text, score_string(avg), get_renormalized_evaluation(avg) };
+	const float line_h = 0.42f * r.width;
+	float y = at_bottom ? r.y + r.height - 3.0f * line_h - 0.15f * r.width : r.y + 0.15f * r.width;
+	for (const string& f : figures) {
+		float size = 0.40f * r.width;
+		const float w = MeasureTextEx(_text_font, f.c_str(), size, 0.0f).x;
+		if (w > 0.92f * r.width) size *= 0.92f * r.width / w;
+		const Vector2 box = MeasureTextEx(_text_font, f.c_str(), size, 0.0f);
+		DrawTextEx(_text_font, f.c_str(), { r.x + (r.width - box.x) / 2.0f, y + (line_h - box.y) / 2.0f }, size, 0.0f, white_better ? BLACK : WHITE);
+		y += line_h;
+	}
+}
+
+// Scrolling text; page_rect on the page, size in page pixels
+void GUI::draw_text_area(const string& text, const Rectangle& page_rect, const float size, float* slider) {
+	const Rectangle r = _ui.page.map(page_rect);
+	slider_text(text, r.x, r.y, r.width, r.height, size * _ui.page.scale, slider, ui::TEXT, 6.0f * _ui.page.scale);
 }
 
 void GUI::draw_play_tab() {
@@ -257,38 +306,44 @@ void GUI::draw_play_tab() {
 		if (_ui.button({ x, 369.0f, w, BUTTON_H }, b.icon, tr(b.label), b.key)) ask(b.action);
 		x += w + GAP;
 	}
+	draw_text_area(_global_pgn, { IN_X, 425.0f, IN_RIGHT - IN_X, 122.0f }, 13.0f, &_pgn_slider);
 	if (_ui.button({ PANEL_X, PRIMARY_Y, PANEL_W, PRIMARY_H }, _time ? Icon::stop : Icon::play, tr(_time ? Txt::stop_clock : Txt::start_clock), "Space", St::primary, 24.0f))
 		ask(UiAction::toggle_clock);
 }
 
-void GUI::draw_analysis_tab(const bool analysed) {
-	if (_show_details) {
-		draw_details();
+// Main figures of the analysis, the arrows switch and the White / draw / Black chances
+void GUI::draw_figures(const bool analysed) {
+	string best = NO_VALUE, eval = NO_VALUE, score = NO_VALUE, depth = NO_VALUE, nodes = NO_VALUE;
+	if (analysed) {
+		for (auto const& line : _tree_snapshot.lines)
+			if (line.best) best = line.label;
+		eval = _global_eval_text;
+		score = score_string(shown_evaluation()._avg_score);
+		depth = to_string(_tree_snapshot.main_depth);
+		nodes = int_to_round_string(_tree_snapshot.nodes);
 	}
-	else {
-		string best = NO_VALUE, eval = NO_VALUE, depth = NO_VALUE;
-		if (analysed) {
-			for (auto const& line : _tree_snapshot.lines)
-				if (line.best) best = line.label;
-			eval = _global_eval_text;
-			depth = to_string(_tree_snapshot.main_depth);
-		}
-		const pair<string, Txt> numbers[3] = { { best, Txt::best_move }, { eval, Txt::evaluation }, { depth, Txt::depth } };
-		float x = IN_X;
-		for (int i = 0; i < 3; i++) {
-			_ui.text(numbers[i].first, x, 113.0f, S::big, i == 1 ? ui::ACCENT_TEXT : ui::TEXT, true);
-			_ui.text(tr(numbers[i].second), x, 136.0f, S::small, ui::DIM);
-			x += max(_ui.text_width(numbers[i].first, S::big, true), _ui.text_width(tr(numbers[i].second), S::small)) + 32.0f;
-		}
-		const float arrows_w = _ui.button_width(tr(Txt::arrows), "H");
-		if (_ui.button({ IN_RIGHT - arrows_w, 101.0f, arrows_w, BUTTON_H }, Icon::arrow, tr(Txt::arrows), "H", _drawing_arrows ? St::on : St::normal))
-			ask(UiAction::arrows);
+	const pair<string, Txt> numbers[5] = { { best, Txt::best_move }, { eval, Txt::evaluation }, { score, Txt::score }, { depth, Txt::depth }, { nodes, Txt::nodes } };
+	float x = IN_X;
+	for (int i = 0; i < 5; i++) {
+		_ui.text(numbers[i].first, x, 113.0f, S::big, i == 1 ? ui::ACCENT_TEXT : ui::TEXT, true);
+		_ui.text(tr(numbers[i].second), x, 136.0f, S::small, ui::DIM);
+		x += max(_ui.text_width(numbers[i].first, S::big, true), _ui.text_width(tr(numbers[i].second), S::small)) + 18.0f;
+	}
+	const float arrows_w = _ui.button_width(tr(Txt::arrows), "H");
+	if (_ui.button({ IN_RIGHT - arrows_w, 88.0f, arrows_w, BUTTON_H }, Icon::arrow, tr(Txt::arrows), "H", _drawing_arrows ? St::on : St::normal))
+		ask(UiAction::arrows);
+	if (!analysed) return;
+	_ui.chances({ IN_X, 157.0f, IN_RIGHT - IN_X, 10.0f }, _wdl.win_chance, _wdl.draw_chance);
+	_ui.text(string(tr(Txt::white)) + " " + percent(_wdl.win_chance), IN_X, 179.0f, S::small, ui::DIM);
+	_ui.text(string(tr(Txt::draw)) + " " + percent(_wdl.draw_chance), (IN_X + IN_RIGHT) / 2.0f, 179.0f, S::small, ui::DIM, false, Al::center);
+	_ui.text(string(tr(Txt::black)) + " " + percent(_wdl.lose_chance), IN_RIGHT, 179.0f, S::small, ui::DIM, false, Al::right);
+}
 
+void GUI::draw_analysis_tab(const bool analysed) {
+	draw_figures(analysed);
+	if (_show_details) draw_details(analysed);
+	else {
 		if (analysed) {
-			_ui.chances({ IN_X, 165.0f, IN_RIGHT - IN_X, 8.0f }, _wdl.win_chance, _wdl.draw_chance);
-			_ui.text(string(tr(Txt::white)) + " " + percent(_wdl.win_chance), IN_X, 184.0f, S::small, ui::DIM);
-			_ui.text(string(tr(Txt::draw)) + " " + percent(_wdl.draw_chance), (IN_X + IN_RIGHT) / 2.0f, 184.0f, S::small, ui::DIM, false, Al::center);
-			_ui.text(string(tr(Txt::black)) + " " + percent(_wdl.lose_chance), IN_RIGHT, 184.0f, S::small, ui::DIM, false, Al::right);
 			float y = 207.0f;
 			for (auto const& line : _tree_snapshot.lines) {
 				_ui.box({ PANEL_X + 1.0f, y, PANEL_W - 2.0f, 1.0f }, 0.0f, ui::LINE, { 0, 0, 0, 0 });
@@ -306,21 +361,21 @@ void GUI::draw_analysis_tab(const bool analysed) {
 			_ui.icon(Icon::chart, PANEL_X + PANEL_W / 2.0f - 24.0f, 280.0f, 48.0f, ui::LINE_STRONG);
 			_ui.text(tr(Txt::no_analysis), PANEL_X + PANEL_W / 2.0f, 324.0f, S::body, ui::DIM, false, Al::center);
 		}
+	}
 
-		struct { Icon icon; Txt label; const char* key; UiAction action; } const buttons[3] = {
-			{ Icon::trash, Txt::clear, "Del", UiAction::clear },
-			{ Icon::branch, Txt::promote, "Ctrl+L", UiAction::promote },
-			{ Icon::chart, Txt::details, "", UiAction::none },
-		};
-		x = IN_X;
-		for (auto const& b : buttons) {
-			const float w = _ui.button_width(tr(b.label), b.key);
-			if (_ui.button({ x, 443.0f, w, BUTTON_H }, b.icon, tr(b.label), b.key)) {
-				if (b.action == UiAction::none) _show_details = true;
-				else ask(b.action);
-			}
-			x += w + GAP;
+	struct { Icon icon; Txt label; const char* key; UiAction action; } const buttons[3] = {
+		{ Icon::trash, Txt::clear, "Del", UiAction::clear },
+		{ Icon::branch, Txt::promote, "Ctrl+L", UiAction::promote },
+		{ Icon::chart, _show_details ? Txt::table : Txt::details, "", UiAction::none },
+	};
+	float x = IN_X;
+	for (auto const& b : buttons) {
+		const float w = _ui.button_width(tr(b.label), b.key);
+		if (_ui.button({ x, 508.0f, w, BUTTON_H }, b.icon, tr(b.label), b.key)) {
+			if (b.action == UiAction::none) _show_details = !_show_details;
+			else ask(b.action);
 		}
+		x += w + GAP;
 	}
 
 	const float w = (PANEL_W - GAP) / 2.0f;
@@ -331,35 +386,49 @@ void GUI::draw_analysis_tab(const bool analysed) {
 		ask(UiAction::play_best);
 }
 
-// Everything the engine reports, as text: lines, search figures, static evaluation, FEN, PGN
-void GUI::draw_details() {
-	const float back_w = _ui.button_width(tr(Txt::back), "");
-	if (_ui.button({ IN_X, 88.0f, back_w, BUTTON_H }, Icon::prev, tr(Txt::back), "")) _show_details = false;
-	_ui.text(to_string(GetFPS()) + " FPS", IN_RIGHT, 108.0f, S::small, ui::DIM, false, Al::right);
+// Everything the engine reports: search figures and static evaluation on the left, all the
+// variations and the PGN on the right (the FEN is at the bottom of the page)
+void GUI::draw_details(const bool analysed) {
+	constexpr float TOP = 196.0f, BOTTOM = 500.0f, MIDDLE = IN_X + 232.0f, PGN_Y = 420.0f;
+	_ui.box({ MIDDLE + 5.0f, TOP, 1.0f, BOTTOM - TOP }, 0.0f, ui::LINE, { 0, 0, 0, 0 });
+	_ui.box({ MIDDLE + 12.0f, PGN_Y - 5.0f, IN_RIGHT - MIDDLE - 12.0f, 1.0f }, 0.0f, ui::LINE, { 0, 0, 0, 0 });
+	draw_text_area(report_text(analysed), { IN_X, TOP, MIDDLE - IN_X, BOTTOM - TOP }, 11.0f, &_details_slider);
 
+	string text = _tree_snapshot.exploration_variants;
+	if (!analysed)
+		text = "CONTROLS\nCTRL-G: start GrogrosZero analysis\nCTRL-H: stop GrogrosZero analysis\nH: show / hide the arrows\nY/Z: cycle forced exploration (OFF/1024/256/64/16)"
+			"\n\nBinding chess.com:\n- Auto-click: " + string(_click_bind ? "enabled" : "disabled") + "\n- Binding mode: " + (_binding_full ? "analysis" : _binding_solo ? "play" : "none");
+	draw_text_area(text, { MIDDLE + 12.0f, TOP, IN_RIGHT - MIDDLE - 12.0f, PGN_Y - 10.0f - TOP }, 12.0f, &_variants_slider);
+	draw_text_area(_global_pgn, { MIDDLE + 12.0f, PGN_Y, IN_RIGHT - MIDDLE - 12.0f, BOTTOM - PGN_Y }, 12.0f, &_pgn_slider);
+}
+
+string GUI::report_text(const bool analysed) {
 	const TreeSnapshot& s = _tree_snapshot;
-	string text = worker_status_text(_compute_running.load(std::memory_order_acquire), _worker_blocked_full.load(std::memory_order_acquire), s.iterations)
-		+ "\nalpha: " + to_string(_alpha) + ", beta: " + to_string(_beta) + ", gamma: " + to_string(_gamma) + ", q_depth: " + to_string(_quiescence_depth);
-	if (s.valid) {
-		// Components of the static evaluation, computed once per position
-		if (!_board->_displayed_components) evaluate_position(true, true);
-		const Evaluation e = s.display_evaluation();
-		text += "\nTime: " + clock_to_string(s.time_spent, true)
-			+ "\nQdepth: " + (s.iterations == 0 ? to_string(s.quiescence_depth) : "N/A")
-			+ "\nConfidence: " + to_string(100 - (int)(100 * e._uncertainty)) + "%"
-			+ "\nWinnable: " + to_string((int)(e._winnable_white * 100)) + "% / " + to_string((int)(e._winnable_black * 100)) + "%"
-			+ "\n" + e._wdl.to_string() + "\nScore: " + score_string(e._avg_score)
-			+ "\nTree nodes: " + int_to_round_string(s.nodes) + " (" + int_to_round_string((int)s.nps) + " N/s avg)"
-			+ "\nIterations: " + int_to_round_string(s.iterations) + " (" + int_to_round_string((int)s.ips) + " I/s avg)"
-			+ "\nForced explorations: " + to_string((long long)g_forced_fired)
-			+ "\n\n" + s.exploration_variants
-			+ "\n\nSTATIC EVAL\n" + _eval_components
-			+ "\n\n" + s.tt_stats
-			+ "\n" + buffer_status_text(s.arena_boards_used, s.arena_boards_cap, s.arena_nodes_used, s.arena_nodes_cap, s.tt_used, s.tt_cap, s.nodemap_used);
-	}
-	text += "\n\nFEN\n" + _current_fen + "\n\nPGN\n" + _global_pgn;
-	const Rectangle r = _ui.page.map({ IN_X, 140.0f, IN_RIGHT - IN_X, 404.0f });
-	slider_text(text, r.x, r.y, r.width, r.height, 15.0f * _ui.page.scale, &_details_slider, ui::TEXT, 6.0f * _ui.page.scale);
+	const string head = "SEARCH PARAMETERS\nalpha: " + to_string(_alpha) + "\nbeta: " + to_string(_beta) + "\ngamma: " + to_string(_gamma)
+		+ "\nq_depth: " + to_string(_quiescence_depth)
+		+ "\nTT main search: " + (_tt_main_search ? "true" : "false") + " (I)\nTT node DAG: " + (_tt_node_dag ? "true" : "false") + " (O)"
+		+ "\nForced: " + (g_forced_every >= FORCED_OFF ? string("OFF") : to_string(g_forced_every)) + " (Y/Z)";
+	const string worker = worker_status_text(_compute_running.load(std::memory_order_acquire), _worker_blocked_full.load(std::memory_order_acquire), s.iterations);
+	if (!analysed) return worker + "\n\n" + head;
+
+	// Components of the static evaluation, computed once per position
+	if (!_board->_displayed_components) evaluate_position(true, true);
+	const Evaluation e = shown_evaluation();
+	return worker
+		+ "\nTime: " + clock_to_string(s.time_spent, true)
+		+ "\nDepth: " + to_string(s.main_depth)
+		+ "\nQdepth: " + (s.iterations == 0 ? to_string(s.quiescence_depth) : "N/A")
+		+ "\nEval: " + _global_eval_text
+		+ "\nConfidence: " + to_string(100 - (int)(100 * e._uncertainty)) + "%"
+		+ "\nWinnable: " + to_string((int)(e._winnable_white * 100)) + "% / " + to_string((int)(e._winnable_black * 100)) + "%"
+		+ "\n" + e._wdl.to_string() + "\nScore: " + score_string(e._avg_score)
+		+ "\nTree nodes: " + int_to_round_string(s.nodes) + " (" + int_to_round_string((int)s.nps) + " N/s avg)"
+		+ "\nIterations: " + int_to_round_string(s.iterations) + " (" + int_to_round_string((int)s.ips) + " I/s avg)"
+		+ "\nForced explorations: " + to_string((long long)g_forced_fired)
+		+ "\n\nSTATIC EVAL\n" + _eval_components
+		+ "\n" + s.tt_stats
+		+ "\n" + buffer_status_text(s.arena_boards_used, s.arena_boards_cap, s.arena_nodes_used, s.arena_nodes_cap, s.tt_used, s.tt_cap, s.nodemap_used)
+		+ "\n\n" + head;
 }
 
 void GUI::draw_position_tab() {
