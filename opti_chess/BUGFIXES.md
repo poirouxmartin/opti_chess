@@ -45,6 +45,29 @@
 - **Tests**: `GraphGame.*` (6 unit tests on hand-built graphs: acyclic minimax, ghost cycle resolved, infinite play is a draw, negative ghost, stand-pat floor, terminal ignores edges); `Endgame.Fine70ExactDagSolvesLadder` (S4, S5, S6, S7 with the flag, budgets 20000/20000/20000/40000).
 - **Result**: S7 solved from 9 500 iterations (Kb1, value 1247 at 100 000), against unsolved for plain search. Limits: mate distance not re-encoded; values can drift between refreshes.
 
+### #17 — Moves played one by one leave links to a recycled node
+- **Status**: ✅ fixed on `dev/poiroux/fine70-bugs-2612` (`f4c5bac`), reproduced on main `858f03c`. Not merged.
+- **Files**: `gui.cpp` (`GUI::play_move_keep`, `DeferredFree::drain`), `exploration.h`.
+- **Symptom**: on Fine #70, after 1.Kb1 Kb8 2.Kc2 Kc7 3.Kb3 Kb7 4.Kc2, a reply is shown at 0 while its position is winning, and restarting the analysis moves the evaluation at random (152, 96, 580, 0 in one run).
+- **Cause**: playing a move reset the old root and gave its slot back, although other parents still reached that node by transposition. Their links then pointed to an empty slot, later reused for another position. Wrong links after successive moves: 3, 8, 15, 20, 25, 31 (one thread); up to 39 with the real worker.
+- **Fix**: an old root that still has a parent keeps its board and its children and waits in the deferred list; the worker frees it once no node of the current graph reaches it. Without another parent, nothing changes.
+- **Tests**: `GuiMoveTree.PlayedMovesKeepTheGraphSound` (red in `e4dccee`): no wrong link, exact parent counts, no lost slot.
+- **Result**: real worker, 6 runs of 5000 iterations per move: a winning value after each move that keeps the win, and 0 after 4.Kc2 each time. This last 0 is right: Stockfish 17.1 (depth 40) gives a draw after 4.Kc2 (4...Kb8) and a win for White at every other step of the line.
+- **Not fixed**: `side_advance` (`selfplay.cpp`, development option `--persist`) recycles the old root in the same way.
+
+### #18 — A node that leaves a draw keeps the winning chances of the draw
+- **Status**: ✅ fixed on `dev/poiroux/fine70-bugs-2612` (`7fd62af`), reproduced on main `858f03c`. Not merged. Independent of #17, can be merged or dropped alone.
+- **File**: `exploration_diag.cpp` (`refresh_graph_values`).
+- **Symptom**: 171 of the 1029 searched nodes of Fine #70 have a value other than 0 with an average score of exactly 0.5 and no winning chance. 1.Kb1 itself was one of them (+138, average 50 %, at 5000 iterations).
+- **Cause**: a draw writes uncertainty 0 and winning chances 0/0. When a later refresh gives the node a normal value, only the value was written, so the WDL and the average score still said "draw". The average score takes part in the choice of the best child.
+- **Fix**: when a node leaves a certain result (mate or draw) for a normal value, its uncertainty and winning chances come back from its static evaluation. The variants rejected on 2026-11-19 (`docs/fond-1911.md`) replaced these fields at every refresh of every node; this one touches only the nodes that leave a certain result.
+- **Tests**: `GraphGame.RefreshDropsTheChancesOfACertainResult`, `GraphGame.NoWinningNodeKeepsTheChancesOfADraw` (red in `9a830f4`).
+- **Fine #70 ladder, before → after** (first iteration count from which Kb1 is at +400 or more and every other move below +200): S1 500 → 500, S2 1500 → 1500, S4 5000 → 5000, S5 7000 → 6000, S6 6000 → 6000, S7 5500 → 5500. S7 at 40 000 iterations: Kb1 +936 → +1268, other moves 0.
+- **Displayed value**: replay of the line with the GUI refresh cadence, 15 batch sizes, 10 000 iterations per move. Share of the batches that show less than +200 while White wins: 16.0 % → 16.1 %. No effect either way.
+- **Puzzles**, 500 nodes: 4093 → 4088 of 5000, with not one chosen move changed. The five lost had passed at an average score of exactly 0.500, thanks to the wrong average. 2000 nodes: 4318 → 4314 (5 lost, 1 gained, not significant), 2 chosen moves changed.
+
+Neither is DAG defect 13 (`ebe43ff`, `docs/DAG-ANALYSIS-2212.md`: a visit not counted on the edge). Cross check: with the fixes of #17 and #18 the test of defect 13 stays red; with the fix of defect 13 alone it is green and the three tests above stay red.
+
 ---
 
 ## ⬜ Open — by severity
