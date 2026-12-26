@@ -64,7 +64,7 @@ inline int main_ui() {
 	// Initialization of the window (build stamp in the title: kills all
 	// stale-binary doubt at a glance)
 	InitWindow(main_GUI._screen_width, main_GUI._screen_height, ("Grogros Chess [" __DATE__ " " __TIME__ "]"));
-	SetWindowMinSize(400, 300);
+	SetWindowMinSize(960, 540); // the panel stays readable
 
 	// Initialization of the audio
 	InitAudioDevice();
@@ -145,8 +145,17 @@ inline int main_ui() {
 	while (!WindowShouldClose()) {
 		// INPUTS
 
+		// A click on the panel runs here, in the branch of the matching key
+		int ui_arg = 0;
+		const UiAction ui_action = main_GUI.take_action(ui_arg);
+		const auto ui = [ui_action](const UiAction a) { return ui_action == a; };
+
+		// F1 to F4 - Tabs
+		for (int i = 0; i < 4; i++)
+			if (IsKeyPressed(KEY_F1 + i)) main_GUI._tab = (UiTab)i;
+
 		// Full screen
-		if (!ctrl_down() && IsKeyPressed(KEY_F11)) {
+		if ((!ctrl_down() && IsKeyPressed(KEY_F11)) || ui(UiAction::full_screen)) {
 			ToggleBorderlessWindowed(); // FLAG_FULLSCREEN_MODE changed the monitor resolution
 		}
 
@@ -282,21 +291,25 @@ inline int main_ui() {
 			}
 		}
 
-		// LCTRL-Q - Full binding
-		if (ctrl_down() && IsKeyPressed(KEY_Q)) {
-			for (auto& site : main_GUI._chess_sites) {
-				bool located_board = locate_chessboard(main_GUI._binding_left, main_GUI._binding_top, main_GUI._binding_right, main_GUI._binding_bottom, site);
-				if (located_board) {
-					main_GUI._current_site = site;
-					main_GUI._binding_full = !main_GUI._binding_full;
-					break;
+		// LCTRL-Q - Follows a board on screen (read only), or stops following it
+		if ((ctrl_down() && IsKeyPressed(KEY_Q)) || ui(UiAction::follow_board)) {
+			if (main_GUI._binding_full)
+				main_GUI._binding_full = false;
+			else {
+				for (auto& site : main_GUI._chess_sites) {
+					if (locate_chessboard(main_GUI._binding_left, main_GUI._binding_top, main_GUI._binding_right, main_GUI._binding_bottom, site)) {
+						main_GUI._current_site = site;
+						main_GUI.new_bind_analysis();
+						break;
+					}
 				}
+				if (!main_GUI._binding_full) main_GUI.notify(Txt::no_board);
 			}
 		}
 
 		// LCTRL-A - Automatic play mode (chess.com binding) -> checks the binding only on the opponent's moves
 		// This is the only place input injection is turned on: binding alone reads the board, it never clicks.
-		if (ctrl_down() && IsKeyPressed(KEY_A)) {
+		if ((ctrl_down() && IsKeyPressed(KEY_A)) || ui(UiAction::auto_play)) {
 			main_GUI._binding_solo = !main_GUI._binding_solo;
 			main_GUI._click_bind = !main_GUI._click_bind;
 			input_injection_enabled = main_GUI._click_bind;
@@ -306,7 +319,7 @@ inline int main_ui() {
 		}
 
 		// LCTRL-B - Boost mode: HIGH process/thread priority
-		if (ctrl_down() && IsKeyPressed(KEY_B)) {
+		if ((ctrl_down() && IsKeyPressed(KEY_B)) || ui(UiAction::boost)) {
 			set_boost_mode(!get_boost_mode());
 			debug_log("[key] CTRL-B boost=%d", (int)get_boost_mode());
 		}
@@ -319,18 +332,20 @@ inline int main_ui() {
 		}
 
 		// S - Saves the FEN in data/text.txt
-		if (IsKeyPressed(KEY_S)) {
-			SaveFileText("data/text.txt", const_cast<char*>(main_GUI._current_fen.c_str()));
+		if (IsKeyPressed(KEY_S) || ui(UiAction::save)) {
+			if (!DirectoryExists("data")) MakeDirectory("data");
+			main_GUI.notify(SaveFileText("data/text.txt", const_cast<char*>(main_GUI._current_fen.c_str())) ? Txt::saved : Txt::save_failed);
 			cout << "saved FEN : " << main_GUI._current_fen << endl;
 		}
 
 		// L - Loads the FEN from data/text.txt. LoadFileText returns NULL when
 		// the file is missing: constructing a std::string from that NULL used
 		// to crash outright.
-		if (!ctrl_down() && IsKeyPressed(KEY_L)) {
+		if ((!ctrl_down() && IsKeyPressed(KEY_L)) || ui(UiAction::load)) {
 			char* file_fen = LoadFileText("data/text.txt");
 			if (file_fen == nullptr) {
 				cout << "load FEN: data/text.txt not found" << endl;
+				main_GUI.notify(Txt::no_file);
 			}
 			else {
 				const string fen(file_fen);
@@ -339,30 +354,32 @@ inline int main_ui() {
 				probe.from_fen(fen);
 				if (probe.fen_ok())
 					main_GUI.load_FEN(fen);
-				else
+				else {
 					cout << "invalid FEN ignored: " << fen << endl;
+					main_GUI.notify(Txt::bad_fen);
+				}
 			}
 		}
 
 		// F - Flips the board
-		if (IsKeyPressed(KEY_F)) {
+		if (IsKeyPressed(KEY_F) || ui(UiAction::flip)) {
 			main_GUI.switch_orientation();
 		}
 
 		// I - #11 Plan A: toggles the TT in the main search (runtime A/B)
-		if (!ctrl_down() && IsKeyPressed(KEY_I)) {
+		if ((!ctrl_down() && IsKeyPressed(KEY_I)) || ui(UiAction::main_table)) {
 			main_GUI._tt_main_search = !main_GUI._tt_main_search;
 			cout << "TT main search : " << (main_GUI._tt_main_search ? "true" : "false") << endl;
 		}
 
 		// O - #11 Plan B: toggles the transposition DAG (runtime A/B)
-		if (!ctrl_down() && IsKeyPressed(KEY_O)) {
+		if ((!ctrl_down() && IsKeyPressed(KEY_O)) || ui(UiAction::graph)) {
 			main_GUI._tt_node_dag = !main_GUI._tt_node_dag;
 			cout << "TT node DAG : " << (main_GUI._tt_node_dag ? "true" : "false") << endl;
 		}
 
 		// LCTRL-N - Starts a new game
-		if (ctrl_down() && IsKeyPressed(KEY_N)) {
+		if ((ctrl_down() && IsKeyPressed(KEY_N)) || ui(UiAction::new_game)) {
 			main_GUI.reset_game();
 		}
 
@@ -372,28 +389,33 @@ inline int main_ui() {
 		// }
 
 		// C - Copies the PGN to the clipboard
-		if (IsKeyPressed(KEY_C)) {
+		if (IsKeyPressed(KEY_C) || ui(UiAction::copy_pgn)) {
 			SetClipboardText(main_GUI._global_pgn.c_str());
+			main_GUI.notify(Txt::pgn_copied);
 			cout << "copied PGN : \n" << main_GUI._global_pgn << endl;
 		}
 
 		// X - Copies the FEN to the clipboard
-		if (IsKeyPressed(KEY_X)) {
+		if (IsKeyPressed(KEY_X) || ui(UiAction::copy_fen)) {
 			SetClipboardText(main_GUI._current_fen.c_str());
+			main_GUI.notify(Txt::fen_copied);
 			cout << "copied FEN : " << main_GUI._current_fen << endl;
 		}
 
 		// V - Pastes the FEN from the clipboard (and loads it). Validated first:
 		// an arbitrary clipboard payload used to reach the board unchecked and
 		// leave a kingless (or empty) position live in the GUI.
-		if (IsKeyPressed(KEY_V)) {
-			const string fen = GetClipboardText();
+		if (IsKeyPressed(KEY_V) || ui(UiAction::paste_fen)) {
+			const char* clipboard = GetClipboardText(); // null when it holds no text
+			const string fen = clipboard != nullptr ? clipboard : "";
 			Board probe;
 			probe.from_fen(fen);
 			if (probe.fen_ok())
 				main_GUI.load_FEN(fen);
-			else
+			else {
 				cout << "invalid FEN ignored: " << fen << endl;
+				main_GUI.notify(Txt::bad_fen);
+			}
 		}
 
 		// // Pastes the PGN from the clipboard (and loads it)
@@ -404,7 +426,7 @@ inline int main_ui() {
 		// }
 
 		// Q - Game analysis on chess.com
-		if (!ctrl_down() && IsKeyPressed(KEY_Q)) {
+		if ((!ctrl_down() && IsKeyPressed(KEY_Q)) || ui(UiAction::chesscom)) {
 			SetClipboardText(main_GUI._global_pgn.c_str());
 			cout << "copied PGN for analysis on chess.com : \n" << main_GUI._global_pgn << endl;
 			// OPTI_NO_BROWSER (set by scripts/gui_drive.ps1): log the URL instead of opening a browser
@@ -414,18 +436,14 @@ inline int main_ui() {
 				OpenURL("https://www.chess.com/analysis");
 		}
 
-		// LCTRL-Q - Live game analysis on chess.com, by GrogrosZero
-		if (ctrl_down() && IsKeyPressed(KEY_Q)) {
-			main_GUI.new_bind_analysis();
-		}
-
 		// TAB - Screenshot
-		if (IsKeyPressed(KEY_TAB)) {
+		if (IsKeyPressed(KEY_TAB) || ui(UiAction::screenshot)) {
 			string screenshot_name = "resources/screenshots/screenshot_" + to_string(time(nullptr)) + ".png";
 			//const char* full_screenshot_name = (GetWorkingDirectory() + screenshot_name).c_str();
 			const char* full_screenshot_name = screenshot_name.c_str();
 			cout << "Screenshot : " << full_screenshot_name << endl;
 			TakeScreenshot(full_screenshot_name);
+			main_GUI.notify(Txt::shot_saved);
 
 			// Put the screenshot in the clipboard?
 		}
@@ -443,7 +461,7 @@ inline int main_ui() {
 		}
 
 		// LCTRL-G - Starts GrogrosZero in automatic search
-		if (ctrl_down() && IsKeyPressed(KEY_G)) {
+		if ((ctrl_down() && IsKeyPressed(KEY_G)) || ui(UiAction::analyze)) {
 			main_GUI.init_buffers();
 			main_GUI._grogros_analysis = true;
 		}
@@ -455,24 +473,25 @@ inline int main_ui() {
 		}
 
 		// LCTRL-H - Stops the automatic search of GrogrosZero
-		if (ctrl_down() && IsKeyPressed(KEY_H)) {
+		if ((ctrl_down() && IsKeyPressed(KEY_H)) || ui(UiAction::stop)) {
 			main_GUI._grogros_analysis = false;
 			main_GUI.stop_compute();
+			main_GUI.complete_snapshot();
 		}
 
 		// H - Shows/hides the arrows, shows/hides the controls
-		if (!ctrl_down() && IsKeyPressed(KEY_H)) {
+		if ((!ctrl_down() && IsKeyPressed(KEY_H)) || ui(UiAction::arrows)) {
 			main_GUI.switch_arrow_drawing();
 		}
 
 		// R - Resets the timers
-		if (IsKeyPressed(KEY_R)) {
+		if (IsKeyPressed(KEY_R) || ui(UiAction::reset_clock)) {
 			main_GUI._board->reset_timers();
 			main_GUI._time = false;
 		}
 
 		// Del - Deletes the GrogrosZero search
-		if (!ctrl_down() && IsKeyPressed(KEY_DELETE)) {
+		if ((!ctrl_down() && IsKeyPressed(KEY_DELETE)) || ui(UiAction::clear)) {
 			//main_GUI._board->reset_all(true, true);
 			debug_log("[key] DEL pressed");
 			main_GUI.stop_compute(); // worker first: tree surgery below is not thread-safe
@@ -516,7 +535,7 @@ inline int main_ui() {
 		}
 
 		// CTRL - L - Promotes the current variation to the main variation
-		if (ctrl_down() && IsKeyPressed(KEY_L)) {
+		if ((ctrl_down() && IsKeyPressed(KEY_L)) || ui(UiAction::promote)) {
 			//cout << main_GUI._game_tree._current_node->_move_label << endl;
 			main_GUI._game_tree.promote_current_variation();
 			//cout << main_GUI._game_tree._current_node->_move_label << endl;
@@ -528,71 +547,24 @@ inline int main_ui() {
 		// Digits are typed into a clock text box while it is being edited
 		const bool editing_clock = main_GUI._white_time_text_box.active || main_GUI._black_time_text_box.active;
 
-		// 1 - 1 minute
-		if (!editing_clock && IsKeyPressed(KEY_KP_1)) {
-			main_GUI._time_black = 60000;
-			main_GUI._time_white = 60000;
-		}
-
-		// 2 - 2 minutes
-		if (!editing_clock && IsKeyPressed(KEY_KP_2)) {
-			main_GUI._time_black = 120000;
-			main_GUI._time_white = 120000;
-		}
-
-		// 3 - 3 minutes
-		if (!editing_clock && IsKeyPressed(KEY_KP_3)) {
-			main_GUI._time_black = 180000;
-			main_GUI._time_white = 180000;
-		}
-
-		// 4 - 4 minutes
-		if (!editing_clock && IsKeyPressed(KEY_KP_4)) {
-			main_GUI._time_black = 240000;
-			main_GUI._time_white = 240000;
-		}
-
-		// 5 - 5 minutes
-		if (!editing_clock && IsKeyPressed(KEY_KP_5)) {
-			main_GUI._time_black = 300000;
-			main_GUI._time_white = 300000;
-		}
-
-		// 6 - 6 minutes
-		if (!editing_clock && IsKeyPressed(KEY_KP_6)) {
-			main_GUI._time_black = 360000;
-			main_GUI._time_white = 360000;
-		}
-
-		// 7 - 7 minutes
-		if (!editing_clock && IsKeyPressed(KEY_KP_7)) {
-			main_GUI._time_black = 420000;
-			main_GUI._time_white = 420000;
-		}
-
-		// 8 - 8 minutes
-		if (!editing_clock && IsKeyPressed(KEY_KP_8)) {
-			main_GUI._time_black = 480000;
-			main_GUI._time_white = 480000;
-		}
-
-		// 9 - 9 minutes
-		if (!editing_clock && IsKeyPressed(KEY_KP_9)) {
-			main_GUI._time_black = 540000;
-			main_GUI._time_white = 540000;
-		}
+		for (int minutes = 1; minutes <= 9; minutes++)
+			if ((!editing_clock && IsKeyPressed(KEY_KP_0 + minutes)) || (ui(UiAction::minutes) && ui_arg == minutes))
+				main_GUI.set_minutes(minutes);
 
 		// P - Plays the move recommended by the GrogrosZero algorithm (June behavior)
-		if (!ctrl_down() && !IsKeyDown(KEY_LEFT_SHIFT) && IsKeyPressed(KEY_P)) {
+		if ((!ctrl_down() && !IsKeyDown(KEY_LEFT_SHIFT) && IsKeyPressed(KEY_P)) || ui(UiAction::play_best)) {
 			if (main_GUI._root_exploration_node->children_count() > 0)
 				((main_GUI._click_bind && main_GUI._board->click_m_move(main_GUI._root_exploration_node->get_most_explored_child_move(), main_GUI.get_board_orientation())) || true) && main_GUI.play_move_keep(main_GUI._root_exploration_node->get_most_explored_child_move());
-			else
+			else {
 				cout << "no more moves are in memory" << endl;
+				main_GUI.notify(Txt::no_move);
+			}
 		}
 
 		// CTRL-P - Puzzle test: run current FEN, keep analysis visible, print results to console
-		if (ctrl_down() && !IsKeyDown(KEY_LEFT_SHIFT) && IsKeyPressed(KEY_P)) {
+		if ((ctrl_down() && !IsKeyDown(KEY_LEFT_SHIFT) && IsKeyPressed(KEY_P)) || ui(UiAction::puzzle)) {
 			main_GUI.run_puzzle_headless();
+			main_GUI.ask(UiAction::none); // it draws frames of its own: a click made meanwhile is dropped
 		}
 
 		// LShift-P - Puzzle test with 1s budget
@@ -618,8 +590,9 @@ inline int main_ui() {
 
 		// Y/Z - Cycles forced exploration (anti-starvation round-robin): OFF -> 1024 -> 256 -> 64 -> 16 -> OFF
 		// (both physical positions: Y on QWERTY = Z on AZERTY, raylib reads positions)
-		if (!ctrl_down() && (IsKeyPressed(KEY_Y) || IsKeyPressed(KEY_Z))) {
-			if (g_forced_every >= (1 << 30)) g_forced_every = 1024;
+		if ((!ctrl_down() && (IsKeyPressed(KEY_Y) || IsKeyPressed(KEY_Z))) || ui(UiAction::forced)) {
+			if (ui(UiAction::forced)) g_forced_every = ui_arg;
+			else if (g_forced_every >= (1 << 30)) g_forced_every = 1024;
 			else if (g_forced_every == 1024) g_forced_every = 256;
 			else if (g_forced_every == 256) g_forced_every = 64;
 			else if (g_forced_every == 64) g_forced_every = 16;
@@ -634,7 +607,7 @@ inline int main_ui() {
 		}
 
 		// Space - Starts and stops the clock
-		if (IsKeyPressed(KEY_SPACE)) {
+		if (IsKeyPressed(KEY_SPACE) || ui(UiAction::toggle_clock)) {
 			if (main_GUI._time)
 				main_GUI.stop_time();
 			else
@@ -716,60 +689,17 @@ inline int main_ui() {
 			}
 		}
 
-		// CTRL-UP/DOWN - Enables or disables GrogrosZero for the white pieces
-		if (ctrl_down() && ((IsKeyPressed(KEY_DOWN) && main_GUI.get_board_orientation()) || (IsKeyPressed(KEY_UP) && !main_GUI.get_board_orientation()))) {
-			const long long now_toggle_ms = (long long)clock() * 1000 / CLOCKS_PER_SEC;
-			if (now_toggle_ms - toggle_debounce_ms < 400)
-				{} // repeat: ignore
-			else {
-			toggle_debounce_ms = now_toggle_ms;
-			if (main_GUI._white_player == main_GUI._grogros_zero_name)
-			{
-				main_GUI._white_player = "White";
-				main_GUI._white_title = "";
-				main_GUI._white_elo = "?";
-				main_GUI._white_url = "";
-				main_GUI._white_country = "";
+		// CTRL-UP/DOWN - Enables or disables GrogrosZero for the player at the top/bottom
+		for (const bool white : { true, false }) {
+			const int key = white == main_GUI.get_board_orientation() ? KEY_DOWN : KEY_UP;
+			if (ctrl_down() && IsKeyPressed(key)) {
+				const long long now_toggle_ms = (long long)clock() * 1000 / CLOCKS_PER_SEC;
+				if (now_toggle_ms - toggle_debounce_ms < 400) continue; // repeat: ignore
+				toggle_debounce_ms = now_toggle_ms;
+				main_GUI.toggle_zero(white);
 			}
-
-			else
-			{
-				main_GUI._white_player = main_GUI._grogros_zero_name;
-				main_GUI._white_title = "BOT";
-				main_GUI._white_elo = main_GUI._grogros_zero_elo;
-				main_GUI._white_url = "https://images.chesscomfiles.com/uploads/v1/user/284728633.4af59e2f.50x50o.0c8cdf830b69.png";
-				main_GUI._white_country = "57";
-			}
-			debug_log("[toggle] White player: %s", main_GUI._white_player.c_str());
-			}
-		}
-
-		// CTRL-UP/DOWN - Enables or disables GrogrosZero for the black pieces
-		if (ctrl_down() && ((IsKeyPressed(KEY_DOWN) && !main_GUI.get_board_orientation()) || (IsKeyPressed(KEY_UP) && main_GUI.get_board_orientation()))) {
-			const long long now_toggle_ms = (long long)clock() * 1000 / CLOCKS_PER_SEC;
-			if (now_toggle_ms - toggle_debounce_ms < 400)
-				{} // repeat: ignore
-			else {
-			toggle_debounce_ms = now_toggle_ms;
-			if (main_GUI._black_player == main_GUI._grogros_zero_name)
-			{
-				main_GUI._black_player = "Black";
-				main_GUI._black_title = "";
-				main_GUI._black_elo = "?";
-				main_GUI._black_url = "";
-				main_GUI._black_country = "";
-			}
-
-			else
-			{
-				main_GUI._black_player = main_GUI._grogros_zero_name;
-				main_GUI._black_title = "BOT";
-				main_GUI._black_elo = main_GUI._grogros_zero_elo;
-				main_GUI._black_url = "https://images.chesscomfiles.com/uploads/v1/user/284728633.4af59e2f.50x50o.0c8cdf830b69.png";
-				main_GUI._black_country = "57";
-			}
-			debug_log("[toggle] Black player: %s", main_GUI._black_player.c_str());
-			}
+			else if (ui(UiAction::toggle_zero) && (ui_arg != 0) == white)
+				main_GUI.toggle_zero(white);
 		}
 
 		// End of the game (to be reset too...) (the sound does not play...)
@@ -796,13 +726,27 @@ inline int main_ui() {
 
 
 		// Left arrow: goes back to the previous position
-		if (IsKeyPressed(KEY_LEFT)) {
+		if (IsKeyPressed(KEY_LEFT) || ui(UiAction::prev)) {
 			main_GUI._game_tree.select_previous_node();
 		}
 
 		// Right arrow: goes forward to the next position
-		if (IsKeyPressed(KEY_RIGHT)) {
+		if (IsKeyPressed(KEY_RIGHT) || ui(UiAction::next)) {
 			main_GUI._game_tree.select_first_next_node();
+		}
+
+		// Home: goes back to the start of the game
+		if (IsKeyPressed(KEY_HOME) || ui(UiAction::first)) {
+			while (main_GUI._game_tree.select_previous_node()) {}
+		}
+
+		// End: goes forward to the end of the line
+		if (IsKeyPressed(KEY_END) || ui(UiAction::last)) {
+			// A refused move leaves the current node where it is: stop there
+			for (const GameTreeNode* at = nullptr; at != main_GUI._game_tree._current_node;) {
+				at = main_GUI._game_tree._current_node;
+				main_GUI._game_tree.select_first_next_node();
+			}
 		}
 
 

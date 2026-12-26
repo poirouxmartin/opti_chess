@@ -12,7 +12,7 @@
 //  - Search toggles copied into the globals when an analysis starts: _tt_main_search (default off)
 //    and _tt_node_dag (default on in the GUI). Debug logging with OPTI_DEBUG=1 (debug_log).
 //  - worker_status_text() / buffer_status_text() are pure helpers for the status panels (unit-testable).
-// See also: gui.cpp, main_gui.h, game_tree.h, exploration.h, docs/ENVIRONMENT.md.
+// See also: gui.cpp, gui_panel.cpp (tabs, player rows), ui.h (widgets), main_gui.h, game_tree.h, exploration.h, docs/ENVIRONMENT.md.
 
 #include "time.h"
 #include <string>
@@ -31,6 +31,7 @@
 #include "game_tree.h"
 #include "exploration.h"
 #include "windows_tests.h"
+#include "ui.h"
 
 using namespace std;
 
@@ -68,6 +69,28 @@ inline string buffer_status_text(long long boards_used, long long boards_cap,
 	s += "\nnodemap: " + to_string(nodemap_used);
 	return s;
 }
+
+// Period of the forced exploration that means "off" (g_forced_every, exploration.h)
+constexpr int FORCED_OFF = 1 << 30;
+
+// One row of the Analysis tab. Values and chances are White's, like everywhere in the GUI
+struct AnalysisLine {
+	string label;       // the move
+	string line;        // the expected replies
+	int value = 0;
+	int mate = 0;       // moves to mate, 0 if none
+	WDL wdl{};
+	float share = 0.0f; // part of the root visits
+	bool best = false;  // the move "Play best" plays
+};
+
+// The max_lines most explored root moves, best value first. `best` (the move to play) and
+// `best_eval` (the move whose value the header shows) are always among them.
+// Same preconditions as update_snapshot (tree locked or worker stopped)
+vector<AnalysisLine> analysis_lines(const Node& root, const Move& best, const Move& best_eval, size_t max_lines = 5, int plies = 5);
+
+// "+0.40", "-1.25", "0.00", "+M3", "-M2" (mate: is_eval_mate(value))
+string eval_label(int value, int mate, int decimals = 2);
 
 // TODO: add const in a lot more places
 
@@ -139,9 +162,6 @@ public:
 
 	// Player to move at the last check (for the clocks)
 	bool _last_player = true;
-
-	// Arrow display: shows the winning chances (true) or the evaluation (false)
-	bool _display_win_chances = true;
 
 	// Text for the timers
 	TextBox _white_time_text_box;
@@ -312,6 +332,7 @@ public:
 		Evaluation best_move_evaluation; // deep eval of most-explored child (bench verdict)
 		Evaluation static_evaluation; // root static (stand-pat fallback display)
 		string exploration_variants; // computed under lock (never walked in draw)
+		vector<AnalysisLine> lines; // rows of the Analysis tab
 		int main_depth = 0;
 		int children_count = 0;
 		int got_moves = 0;
@@ -348,9 +369,7 @@ public:
 			int chosen_iterations;
 			int child_iterations;
 			bool is_best_move;
-			bool is_best_eval_move;
 			int eval_value;
-			float eval_avg_score;
 		};
 		vector<ArrowEntry> arrows;
 		// Header display rule: show the BEST line found (best score), not the
@@ -380,18 +399,8 @@ public:
 	int _target_fps = 60;
 	clock_t _last_drawing_time = 0;
 
-	// Background colour
-	Color _background_color = { 25, 25, 25, 255 };
-
-	// Colour of the text rectangle
-	Color _background_text_color = { 0, 0, 0, 255 };
-
-	// Colours of the text
-	Color _text_color = { 255, 75, 75, 255 };
-	Color _text_color_dark = { 200, 50, 50, 255 };
-	Color _text_color_light = { 200, 200, 200, 255 };
-	Color _text_color_blue = { 150, 150, 200, 255 };
-	Color _text_color_info = { 140, 140, 140, 255 };
+	// Background of the scrolling text
+	Color _background_text_color = ui::TILE;
 
 	// Colours of the board
 	Color _board_color_light = { 180, 150, 115, 255 };
@@ -416,13 +425,8 @@ public:
 	Color _slider_color = { 200, 200, 200, 100 };
 	Color _slider_background_color = { 100, 100, 100, 75 };
 
-	// Colours of the evaluation bar
-	Color _eval_bar_color_light = { 224, 206, 186, 255 };
-	Color _eval_bar_color_gray = { 141, 128, 117, 255 };
-	Color _eval_bar_color_dark = { 57, 50, 47, 255 };
-
 	// Thickness of the arrows (relative to the size of a square)
-	float _arrow_scale = 0.125f;
+	float _arrow_scale = 0.14f;
 	float _arrow_thickness = 50.0f;
 
 	// Are the arrows displayed? (not when the user wants to play against the AI, for instance)
@@ -440,11 +444,6 @@ public:
 
 	// Icon
 	Image _icon;
-
-	// Grogros's head
-	Image _grogros_image;
-	Texture2D _grogros_texture;
-	float _grogros_size;
 
 	// Cursor
 	Image _cursor_image;
@@ -467,8 +466,7 @@ public:
 	Sound _game_end_sound;
 	Sound _promotion_sound;
 
-	// Size of the board relative to the window
-	float _board_scale = 0.7f;
+	// Board, in pixels (set by resize_GUI)
 	float _board_size;
 	float _board_padding_x;
 	float _board_padding_y;
@@ -480,9 +478,6 @@ public:
 
 	// Shader for the selected piece
 	Shader _selected_shader;
-
-	// Standard text size
-	float _text_size;
 
 	// Text font
 	Font _text_font;
@@ -518,10 +513,15 @@ public:
 	// Time computation
 	clock_t _begin_time;
 
-	// Values of the sliders
-	float _pgn_slider = 0.0f;
-	float _monte_carlo_slider = 0.0f;
-	float _variants_slider = 0.0f;
+	// Panel around the board (gui_panel.cpp)
+	Ui _ui;
+	UiTab _tab = UiTab::analysis;
+	bool _show_details = false; // Analysis tab: text report instead of the lines
+	float _details_slider = 0.0f;
+	UiAction _ui_action = UiAction::none;
+	int _ui_action_arg = 0;
+	Txt _message = Txt::count;
+	clock_t _message_until = 0;
 
 	// Pre-move
 	//int pre_move[4] = { -1, -1, -1, -1 };
@@ -553,14 +553,8 @@ public:
 	// Grey
 	const Color _gray = { 100, 100, 100, 255 };
 
-	// Dark grey
-	const Color _dark_gray = { 50, 50, 50, 255 };
-
 	// Node of the exploration tree
 	Node *_root_exploration_node = nullptr;
-
-	// Display of the variations
-	string _exploration_variants = "";
 
 	// Number of nodes per frame for the exploration
 	const int _nodes_per_frame = 1000;
@@ -650,11 +644,10 @@ public:
 	// Draws the arrows from the values of the Monte Carlo algorithm
 	void draw_exploration_arrows();
 
-	// Draws the arrow of a move
-	void draw_arrow(const Move move, const bool player, Color c, float thickness = -1.0f, const bool use_value = false, const float avg_score = 0.0f, const int mate = 0, const bool is_most_explored = false, const bool is_best_eval = false);
-
-	// Colour of the arrow depending on the move (on its node count)
-	Color move_color(int, int, bool is_quiescence) const;
+	// Draws the line of an arrow, then the disc at its end with the evaluation
+	void draw_arrow_line(Move move, bool best);
+	Vector2 square_center(int row, int col) const;
+	void draw_arrow_end(Move move, bool best, const string& label);
 
 	// Loads the textures
 	void load_resources();
@@ -692,8 +685,28 @@ public:
 	// Draws a texture from floating-point coordinates
 	void draw_texture(const Texture&, float, float, Color);
 
-	// Displays the evaluation bar
-	void draw_eval_bar(float eval, WDL wdl, float avg_score, const string&, float, float, float, float, float max_eval, Color white, Color gray, Color black, float max_height = -1.0f);
+	// Draws the player rows, the chances bar and the tabs (gui_panel.cpp)
+	void draw_panel();
+	void draw_player_row(bool white, float y_mid);
+	void draw_play_tab();
+	void draw_analysis_tab(bool analysed);
+	void draw_details();
+	void draw_position_tab();
+	void draw_settings_tab();
+
+	// A click stores an action, the loop of main_gui.h takes it and runs it
+	void ask(UiAction action, int arg = 0);
+	UiAction take_action(int& arg);
+
+	// Shows a short message for a few seconds
+	void notify(Txt message);
+
+	// Does GrogrosZero play this side? / Gives the side to GrogrosZero, or back to a human
+	bool is_zero(bool white) const;
+	void toggle_zero(bool white);
+
+	// Sets both clocks, and the time they go back to
+	void set_minutes(int minutes);
 
 	// Removes the highlight from every square
 	void remove_highlighted_tiles();
@@ -752,6 +765,9 @@ public:
 
 	// Updates the tree snapshot from the current root node (called from worker and inline paths)
 	void update_snapshot(bool heavy = true);
+	// The last snapshot of a stopped worker is a light one: brings its lines, depth and variations
+	// to the same state as its values. To call with the worker stopped
+	void complete_snapshot();
 
 	// Starts background computation with the given time budget
 	void start_compute(double time_s);

@@ -144,6 +144,7 @@ Pool sizes come from `compute_pool_sizing()` (`buffer.cpp`): the budget is `min(
 
 - `main.cpp` selects the GUI entry point. `main_gui.h` holds the application loop, key handling and engine actions (`IsKeyPressed` checks). The key list is in the README Controls section.
 - `gui.h` and `gui.cpp`: raylib rendering of the board, variations, evaluation graph and statistics. The search runs on a worker thread. The worker publishes a snapshot under a mutex and the GUI draws from its own copy, `_tree_snapshot` (`refresh_snapshot`). Other shared accesses remain (see B-17 under Known limitations).
+- `gui_panel.cpp`: everything around the board (player rows, chances bar, the four tabs), drawn with the widgets of `ui.h` on a 1280x720 page scaled to the window. A click stores a `UiAction`; the loop of `main_gui.h` runs it in the branch of the matching key, so mouse and keyboard share one code path. Strings are in `ui_text.h` (English and French).
 - `game_tree.h` and `game_tree.cpp`: the played game and its variations, separate from the search tree. Children are owned through `unique_ptr`.
 - `board_display.cpp`: console printing and SAN labels.
 - `windows_tests.h` and `windows_tests.cpp`: the Win32 layer. It provides the physical-memory probe and the experimental screen binding (`locate_chessboard`, `click_move`).

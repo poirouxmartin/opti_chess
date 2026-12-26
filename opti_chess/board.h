@@ -1140,10 +1140,6 @@ struct TextBox {
 	string text;
 	int value;
 	bool active;
-	float text_size;
-	Color main_color;
-	Color text_color;
-	Font text_font;
 
 	// Default constructor
 	TextBox() {}
@@ -1167,9 +1163,6 @@ struct TextBox {
 
 // Updates a text box
 void update_text_box(TextBox& text_box);
-
-// Draws a text box
-void draw_text_box(const TextBox& text_box);
 
 // Compares two moves to know which one to display first
 //bool compare_move_arrows(int m1, int m2);
