@@ -1196,12 +1196,13 @@ int Board::get_pawn_structure(float display_factor, const EvalControls& ctx)
 	// Passer sub-component scale: applied here so display AND total
 	// see scaled values (the x0.2 structure coef applies later outside).
 	passed_pawns_value *= pp_scale;
-	// OPTI_PP_PIECES=f: factor on the whole term while a piece other than the kings remains. It can
-	// stop the pawn or be traded for it; the full value was about twice too high in endings
-	// (docs/EVAL-OUTLIERS-2612.md). Pawn endings keep the full value.
+	// OPTI_PP_PIECES=f: factor on the whole term in endings while a piece other than the kings
+	// remains. It can stop the pawn or be traded for it; the full value was about twice too high
+	// (docs/EVAL-OUTLIERS-2612.md). Pawn endings keep the full value, and so does the middlegame,
+	// where the measure gives no clear factor.
 	static const float pp_pieces = [] { const char* e = getenv("OPTI_PP_PIECES"); return e ? (float)atof(e) : 0.6f; }();
 	if (any_piece)
-		passed_pawns_value *= pp_pieces;
+		passed_pawns_value *= 1.0f - (1.0f - pp_pieces) * clamp((_adv - 0.65f) / 0.1f, 0.0f, 1.0f);
 	// OPTI_PP_MID=f: factor on the whole term at the start of the game, rising linearly to 1 when
 	// the game has progressed by pp_mid_end (the race and the paths ignore the pieces on the board)
 	static const float pp_mid = [] { const char* e = getenv("OPTI_PP_MID"); return e ? (float)atof(e) : 0.1f; }();
