@@ -56,3 +56,29 @@ Tests (red commit first, then the fix):
 UCI check (`opti_chess_cli uci`, 20 s each, no increment): start position 410 ms and 402 ms for a 400 ms budget; rook endgame `8/5k2/8/8/8/8/3K4/4R3 w - - 0 1` 813 ms for 800 ms. The first `go` of a session takes about 200-300 ms more than its budget (610 and 699 ms for 400 ms). Hypothesis: one-time setup, independent of the budget formula; not checked on the previous binary.
 
 Not measured: playing strength. Matches so far run at 10 s + 0.1 s, where the opening budget drops from 0.38 s to 0.275 s per move; a match against the previous binary would show the effect.
+
+## 5. One second per move in auto-play, 2026-12-26
+
+Martin (card 1840) on a 1+0 game GrogrosZero plays against itself: constant thinking times, not like that before, some odd evaluations. The "about 1 s per move" of section 2 was this defect, not the time rule.
+
+Causes, both in the GUI only (UCI has its own budget code):
+
+- `dd191a9` (2026-09-07) let the bot decide at most once per second, counted from the decision that played the previous move. Every move lasted 1 s or more. 1+0 against itself: 83 moves out of 106 between 1.0 and 1.1 s, Black lost on time.
+- `65f5c07` (2026-09-07) made the search worker look for work every 100 ms. Each played move restarts the search: median 133 ms lost per move.
+
+Fix (branch `dev/poiroux/bot-time-2612`): decisions at most every quarter of the budget of the move (`play_check_period`), starting afresh on each position; the cap of a tenth of the clock is also checked on the clock; the worker polls every 5 ms. The budget rule itself is unchanged.
+
+After the fix, GUI against itself on this machine:
+
+| Game | Moves | Time per move | Thinking time (White, Black) |
+|---|---|---|---|
+| 1+0 | 149, game over on the board | 0 to 1.6 s, median 0.26 s, none at 1.0-1.1 s | 23 s and 19 s of 60 s (clocks at the end: 36 s and 39 s) |
+| 3+0, first 100 s | 106 | 0 to 3.5 s, median 0.89 s | 48 s and 52 s of 180 s |
+
+Moves played at once are the expected reply: the iterations kept from the previous search count, as they always did (median 2814 iterations for those moves in the 1+0 game).
+
+Evaluations (149 positions of the 1+0 game; `[bot]` log line against a fresh CLI search with the same number of iterations and against Stockfish 17.1 at depth 15, values capped at 8 pawns): the value shown in auto-play is the one of a fresh search (median gap 1 cp, mean 13), and the moves are as good (mean loss 48 cp against 55). Both are far from Stockfish (mean gap 97 and 93 cp): the odd values come from the evaluation and the depth reached, not from auto-play.
+
+Test: `GuiMovePerf.BotMovesFollowItsClock`, red without the fix (5 moves in 6 s), green with it (19 to 25 moves). It depends on the speed of the machine, so it is among the `*Perf*` tests, outside the CI set.
+
+Not measured: the strength effect. Open point: the budgets are counted in iterations at an assumed 2500/s (blended with the real speed), so a fast machine keeps two thirds of its clock in a 1+0 game.

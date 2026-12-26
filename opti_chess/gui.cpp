@@ -1727,16 +1727,17 @@ void GUI::compute_worker() {
 	// NOTE: no __try/__except here (C2712 vs lock_guard); a dead worker is
 	// diagnosed via the heartbeat below (start + iter=1/100 in debug log).
 	for (;;) {
-		// Poll for work at 100ms cadence. A condition_variable wait was
+		// Poll for work every 5 ms (one timer tick, up to 16 ms, on Windows).
+		// It was 100 ms: the bot lost that much of its time on every move,
+		// because each played move restarts the search. A condition_variable wait was
 		// tried here and dropped: across the start/stop churn its wakeups
 		// got lost silently (stuck worker, stop timeouts) in ways immune
-		// to generation counters. State polling cannot miss a wakeup;
-		// 100ms start latency is invisible. (The park path below still uses
+		// to generation counters. State polling cannot miss a wakeup. (The park path below still uses
 		// wait_for, but its timeout makes it self-healing.)
 		{
 			const unsigned long long cur = _wake_gen.load(std::memory_order_acquire);
 			if (cur == t_seen_gen) {
-				std::this_thread::sleep_for(std::chrono::milliseconds(100));
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
 				continue;
 			}
 			t_seen_gen = cur;
@@ -2664,14 +2665,22 @@ void GUI::play_grogros_zero_move(float time_proportion_per_move) {
 	// decision always passes this gate; a skip only means "not yet".
 	// Plus an eval-agreement proxy for wait_for_best_move (full decision
 	// waits when best UCT != most-explored; arrow evals agree in that case
-	// only by luck, so disagreement skips the stop too) and a 1s minimum
-	// interval between full evaluations (caps stops at ~1Hz worst case).
+	// only by luck, so disagreement skips the stop too) and a minimum
+	// interval between full evaluations of a position (play_check_period).
+	// The budgets below are counted in iterations at an assumed speed: on a
+	// slower machine the hard cap on the time of a move is checked on the clock.
+	if (_play_epoch != _position_epoch) {
+		_play_epoch = _position_epoch;
+		_play_start_clock = clock();
+		_last_play_eval = 0;
+	}
+	const double thinking_ms = (double)(clock() - _play_start_clock) * 1000.0 / CLOCKS_PER_SEC;
+	const bool overdue = thinking_ms >= (_board->_player
+		? max_time_for_move(_time_white, _time_increment_white)
+		: max_time_for_move(_time_black, _time_increment_black));
 	{
 		const Move snap_best = _tree_snapshot.best_move;
 		if (snap_best.is_null_move())
-			return;
-		const clock_t now_p = clock();
-		if ((double)(now_p - _last_play_eval) / CLOCKS_PER_SEC < 1.0)
 			return;
 		double snap_pct = 0.0;
 		bool evals_agree = false;
@@ -2694,13 +2703,16 @@ void GUI::play_grogros_zero_move(float time_proportion_per_move) {
 			? time_to_play_move(_time_white, _time_increment_white, time_proportion_per_move)
 			: time_to_play_move(_time_black, _time_increment_black, time_proportion_per_move);
 		snap_max_move_time *= 1.0f + _board->_adv;
+		const clock_t now_p = clock();
+		if (!overdue && _last_play_eval != 0 && (double)(now_p - _last_play_eval) * 1000.0 / CLOCKS_PER_SEC < play_check_period(snap_max_move_time))
+			return;
 		const double snap_ips = gui_assumed_ips + ((double)_tree_snapshot.ips - gui_assumed_ips) * 0.35;
 		// Disagreement waits, but not forever: past 3x the base budget the
 		// full decision runs anyway (it lost on time with a mate in one).
-		if (!evals_agree && (double)_tree_snapshot.iterations < 3.0 * snap_ips * snap_max_move_time / 1000.0)
+		if (!overdue && !evals_agree && (double)_tree_snapshot.iterations < 3.0 * snap_ips * snap_max_move_time / 1000.0)
 			return;
 		const double snap_threshold_min = snap_ips * (snap_max_move_time * (1.0 - snap_pct) / 1000.0);
-		if ((double)_tree_snapshot.iterations < snap_threshold_min)
+		if (!overdue && (double)_tree_snapshot.iterations < snap_threshold_min)
 			return;
 		_last_play_eval = now_p;
 	}
@@ -2870,7 +2882,10 @@ void GUI::play_grogros_zero_move(float time_proportion_per_move) {
 
 	//cout << "nodes to play : " << nodes_to_play << ", " << _root_exploration_node->_nodes << endl;
 
-	if (_root_exploration_node->_iterations >= iterations_to_play) {
+	if (overdue || _root_exploration_node->_iterations >= iterations_to_play) {
+		debug_log("[bot] move=%s time=%.0fms iters=%d ips=%d eval=%d budget=%.0fms overdue=%d fen=%s",
+			_board->move_label(most_explored_move).c_str(), thinking_ms, (int)_root_exploration_node->_iterations, actual_ips,
+			_tree_snapshot.display_evaluation()._value, max_move_time, (int)overdue, _board->to_fen().c_str());
 	//if (_root_exploration_node->_nodes >= nodes_to_play) {
 
 		//cout << "best eval" << best_eval_colored << endl;
