@@ -58,6 +58,7 @@ Conventions:
 | `OPTI_PP_CANDPOT` | `eval_pawn.cpp` | `0.2` | Threat floor of live candidates, as a fraction of the next-rank passer value. |
 | `OPTI_PP_CANDMALUS` | `eval_pawn.cpp` | `25.0` | Extra malus for the cost of pushing a candidate. |
 | `OPTI_PP_SCALE` | `eval_pawn.cpp` | `5.0` | Scale of the passer sub-component, compensating the x0.2 structure coefficient applied later. |
+| `OPTI_PP_PIECES` | `eval_pawn.cpp` | `0.6` (`1.0` = no effect) | Factor on the passer sub-component while a piece other than the kings remains. Measured: `docs/EVAL-OUTLIERS-2612.md`. |
 | `OPTI_PP_RACE` | `eval_pawn.cpp` | `1.0` | Factor on the promotion-race top-up. `0` disables the race. |
 | `OPTI_PP_RACE_Q` | `eval_pawn.cpp` | `900.0` | Value the race top-up raises a passer's path value towards. |
 | `OPTI_PP_RACE_M1` | `eval_pawn.cpp` | `0.25` | Fraction of the top-up when the race margin is 1. |
