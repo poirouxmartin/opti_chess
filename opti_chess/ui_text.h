@@ -11,6 +11,7 @@ enum class Txt {
 	clipboard, paste_fen, copy_fen, copy_pgn, files, save, load, screenshot, other, chesscom,
 	search, graph, main_table, forced, off, boost, site_link, follow_board, auto_play, window, full_screen, flip,
 	score, nodes, table,
+	material, placement, activity, tactics, pawns, king, endgame, nature, static_eval, report,
 	bot_waits, fen_copied, pgn_copied, bad_fen, saved, save_failed, no_file, no_board, shot_saved, no_move,
 	count
 };
@@ -33,6 +34,8 @@ inline constexpr UiString UI_STRINGS[] = {
 	{ "Follow board", "Suivre un échiquier" }, { "Auto-play", "Jeu automatique" }, { "Window", "Fenêtre" },
 	{ "Full screen", "Plein écran" }, { "Flip", "Tourner" },
 	{ "score", "score" }, { "nodes", "nœuds" }, { "Table", "Tableau" },
+	{ "Material", "Matériel" }, { "Placement", "Placement" }, { "Activity", "Activité" }, { "Tactics", "Tactique" }, { "Pawns", "Pions" },
+	{ "King", "Roi" }, { "Endgame", "Finale" }, { "Nature", "Nature" }, { "Static evaluation", "Éval. statique" }, { "Report", "Rapport" },
 	{ "Bot waits: start clock", "Bot en attente : lancer la pendule" }, { "FEN copied", "FEN copiée" }, { "PGN copied", "PGN copié" },
 	{ "Invalid position", "Position invalide" }, { "Position saved", "Position enregistrée" }, { "Save failed", "Échec enregistrement" },
 	{ "No saved position", "Aucune position" }, { "No board on screen", "Aucun échiquier visible" },

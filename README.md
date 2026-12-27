@@ -125,12 +125,12 @@ The engine has no configuration file and no UCI options. Search parameters, eval
 
 ## Controls
 
-Everything can be done with the mouse. The board stays on the left; the panel on the right has four tabs, and every button shows its shortcut:
+Everything can be done with the mouse. The board stays on the left; the panel on the right has four tabs, and every button shows its shortcut. In a square or tall window the report goes under a larger board, in a very wide one the panel takes the whole width:
 
 | Tab | Content |
 |-----|---------|
 | Play (`F1`) | Who plays each side (Human or Zero), the clocks, start / pause / reset, new game |
-| Analysis (`F2`) | Analyze / stop, evaluation, score, depth, nodes, chances, the full text report (search figures, static evaluation, tables), every variation and the PGN, play best, clear; "Table" shows the five best lines instead of the text |
+| Analysis (`F2`) | Analyze / stop, evaluation, score, depth, nodes, chances, every variation and the PGN, play best, clear. The static evaluation is one bar per theme (White to the right, Black to the left): a click on a theme shows its terms, "Report" the full text (search figures, evaluation, tables), which has its own column when the window has room. "Table" shows the five best lines instead of the variations |
 | Position (`F3`) | Paste / copy the FEN, copy the PGN, save / load, promote a line, puzzle test, screenshot, chess.com, follow a board on screen |
 | Settings (`F4`) | Arrows, boost, full screen, search options |
 

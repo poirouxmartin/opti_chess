@@ -670,8 +670,9 @@ void GUI::load_resources() {
 // Scales the images and the texts of the GUI to the right size
 void GUI::resize_GUI() {
 	if (_screen_width <= 0 || _screen_height <= 0) return; // minimized: keep the current textures
-	_ui.load(_screen_width, _screen_height);
-	const Rectangle board = _ui.page.map({ 40.0f, 64.0f, 568.0f, 568.0f });
+	_layout = UiLayout::for_window(_screen_width, _screen_height);
+	_ui.load(_screen_width, _screen_height, _layout);
+	const Rectangle board = _ui.page.map(_layout.board);
 	_board_size = board.width;
 	_board_padding_x = board.x;
 	_board_padding_y = board.y;
@@ -2153,9 +2154,10 @@ void GUI::draw()
 
 	// Coordinates on the board
 	for (int i = 0; i < 8; i++) {
-		const float tile = 568.0f / 8.0f;
-		_ui.text(to_string(orientation_index(7 - i) + 1), 44.0f, 64.0f + i * tile + 10.0f, Ui::Size::small, i % 2 == 0 ? _board_color_dark : _board_color_light, true);
-		_ui.text(_abc8.substr(orientation_index(i), 1), 40.0f + (i + 1) * tile - 4.0f, 64.0f + 568.0f - 10.0f, Ui::Size::small, i % 2 == 0 ? _board_color_light : _board_color_dark, true, Ui::Align::right);
+		const Rectangle& b = _layout.board;
+		const float tile = b.width / 8.0f;
+		_ui.text(to_string(orientation_index(7 - i) + 1), b.x + 4.0f, b.y + i * tile + 10.0f, Ui::Size::small, i % 2 == 0 ? _board_color_dark : _board_color_light, true);
+		_ui.text(_abc8.substr(orientation_index(i), 1), b.x + (i + 1) * tile - 4.0f, b.y + b.height - 10.0f, Ui::Size::small, i % 2 == 0 ? _board_color_light : _board_color_dark, true, Ui::Align::right);
 	}
 
 	// Highlight of the last played move

@@ -93,6 +93,19 @@ struct AnalysisLine {
 // Same preconditions as update_snapshot (tree locked or worker stopped)
 vector<AnalysisLine> analysis_lines(const Node& root, const Move& best, const Move& best_eval, size_t max_lines = 5, int plies = 5);
 
+// One theme of the static evaluation, White's value in centipawns
+struct EvalTheme {
+	int total = 0;
+	string terms; // its lines of the text report
+};
+
+// Themes of _eval_components (Board::evaluate, display mode), in the order of the report: material,
+// placement, activity, tactics, pawns, king, endgame, nature. Empty when the game is over
+vector<EvalTheme> eval_themes(const string& components);
+
+// What the evaluation part of the Analysis tab shows
+enum class EvalView { bars, terms, report };
+
 // Number at the end of an arrow: expected score of the side to move out of 100 (wins + half of the
 // draws, from the WDL), or "+M3" / "-M2" when it mates / gets mated. avg_score is White's
 string arrow_label(bool player, float avg_score, int mate);
@@ -537,9 +550,13 @@ public:
 
 	// Panel around the board (gui_panel.cpp)
 	Ui _ui;
+	UiLayout _layout; // follows the shape of the window (resize_GUI)
 	UiTab _tab = UiTab::analysis;
-	bool _show_details = true; // Analysis tab: full report and variations, or the table of the best lines
+	bool _show_details = true; // Analysis tab: evaluation and variations, or the table of the best lines
+	EvalView _eval_view = EvalView::bars;
+	int _open_theme = 0; // index in eval_themes
 	float _details_slider = 0.0f;
+	float _terms_slider = 0.0f;
 	float _variants_slider = 0.0f;
 	float _pgn_slider = 0.0f;
 	UiAction _ui_action = UiAction::none;
@@ -718,17 +735,22 @@ public:
 	// Draws the player rows, the chances bar and the tabs (gui_panel.cpp)
 	void draw_panel();
 	void draw_player_row(bool white, float y_mid);
-	void draw_play_tab();
+	void draw_play_tab(const Rectangle& tile);
 	void draw_analysis_tab(bool analysed);
-	void draw_details(bool analysed);
-	void draw_figures(bool analysed);
+	void draw_figures(const Rectangle& tile, bool analysed);
+	void draw_lines(const Rectangle& r);
+	// Evaluation, text report, variations or table, PGN: as many columns as the width allows
+	void draw_report(const Rectangle& r, bool analysed, bool with_pgn);
+	// Bars by theme, the terms of one theme or the text report (when it has no column of its own)
+	void draw_evaluation(const Rectangle& r, bool analysed, bool report_beside);
 	string report_text(bool analysed);
 	Evaluation shown_evaluation() const;
 	// White / draw / Black bar beside the board, with the evaluation, the score and the evaluation it stands for
 	void draw_eval_bar(const Rectangle& bar);
 	void draw_text_area(const string& text, const Rectangle& page_rect, float size, float* slider);
-	void draw_position_tab();
-	void draw_settings_tab();
+	float main_buttons_width() const;
+	void draw_position_tab(const Rectangle& tile);
+	void draw_settings_tab(const Rectangle& tile);
 
 	// A click stores an action, the loop of main_gui.h takes it and runs it
 	void ask(UiAction action, int arg = 0);

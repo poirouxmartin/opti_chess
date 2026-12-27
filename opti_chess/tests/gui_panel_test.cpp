@@ -40,6 +40,82 @@ TEST(Ui, PageFitsAndIsCentredInEveryWindow) {
 	}
 }
 
+// 16:9 windows, maximized or not, keep the page they always had
+TEST(Ui, LayoutIsUnchangedAroundSixteenByNine) {
+	const UiLayout usual;
+	const int sizes[][2] = { { 1280, 720 }, { 960, 540 }, { 1920, 1017 }, { 1920, 1080 }, { 1920, 1200 }, { 2560, 1440 }, { 1500, 1000 } };
+	for (auto const& s : sizes) {
+		const UiLayout l = UiLayout::for_window(s[0], s[1]);
+		EXPECT_EQ(l.kind, UiLayout::Kind::normal) << s[0] << "x" << s[1];
+		EXPECT_EQ(l.page_w, UI_PAGE_W);
+		EXPECT_EQ(l.page_h, UI_PAGE_H);
+		EXPECT_EQ(l.board.width, usual.board.width);
+		EXPECT_EQ(l.column_x, usual.column_x);
+		EXPECT_EQ(l.column_w, usual.column_w);
+	}
+	EXPECT_EQ(UiLayout::for_window(0, 0).kind, UiLayout::Kind::normal); // minimized
+}
+
+// The other shapes fill the window, nothing overlaps and the board never gets smaller
+TEST(Ui, LayoutFillsSquareAndWideWindows) {
+	const struct { int w, h; UiLayout::Kind kind; } windows[] = {
+		{ 1000, 1000, UiLayout::Kind::below }, { 1200, 1000, UiLayout::Kind::below }, { 1280, 960, UiLayout::Kind::below }, { 960, 1280, UiLayout::Kind::below },
+		{ 1680, 720, UiLayout::Kind::wide }, { 3440, 1440, UiLayout::Kind::wide }, { 1440, 720, UiLayout::Kind::wide }, { 3840, 1080, UiLayout::Kind::wide },
+	};
+	for (auto const& window : windows) {
+		SCOPED_TRACE(to_string(window.w) + "x" + to_string(window.h));
+		const UiLayout l = UiLayout::for_window(window.w, window.h);
+		EXPECT_EQ(l.kind, window.kind);
+		const UiPage page = UiPage::fit(window.w, window.h, l.page_w, l.page_h);
+		EXPECT_NEAR(page.x, 0.0f, 0.5f);
+		EXPECT_NEAR(page.y, 0.0f, 0.5f);
+		const float before = UiPage::fit(window.w, window.h).map(UiLayout().board).width;
+		EXPECT_GE(page.map(l.board).width, before - 0.5f);
+		// Left to right: chances, board, column. Top to bottom: tile, main button, navigation
+		EXPECT_LE(l.bar.x + l.bar.width, l.board.x);
+		EXPECT_LT(l.board.x + l.board.width, l.column_x);
+		EXPECT_LT(l.column_right(), l.page_w);
+		EXPECT_GE(l.column_w, 300.0f);
+		EXPECT_LT(l.tile_y, l.tile_bottom);
+		EXPECT_LT(l.tile_bottom, l.primary_y);
+		if (l.kind == UiLayout::Kind::below) {
+			EXPECT_LT(l.primary_y + 56.0f, l.nav_y);
+			EXPECT_LT(l.row_bottom + 14.0f, l.report.y);
+			EXPECT_LE(l.nav_y + (l.narrow ? 88.0f : 40.0f), l.report.y);
+			EXPECT_LT(l.report.x + l.report.width, l.page_w);
+			EXPECT_LT(l.report.y + l.report.height, l.bottom_y - 13.0f);
+		}
+	}
+	// 1:1: 38 % larger than in the fixed page
+	const UiLayout square = UiLayout::for_window(1000, 1000);
+	EXPECT_NEAR(square.board.width / UiPage::fit(1000, 1000).map(UiLayout().board).width, 1.38, 0.01);
+}
+
+// The bars read the text report: every theme is found, and their sum is the static evaluation
+TEST(GuiPanel, EvalThemesAddUpToTheStaticEvaluation) {
+	static Evaluator evaluator;
+	for (const char* fen : { "r1b1k2r/pp1nbppp/2p1pn2/q2p2B1/2PP4/2N1PN2/PP1Q1PPP/R3KB1R w KQkq - 0 8", "8/5k2/3p4/1p1Pp3/pP2Pp2/P4P2/5K2/8 b - - 30 60",
+			"r4rk1/1pp2ppp/p7/8/8/8/PPP2PPP/3R1RK1 w - - 0 20" }) {
+		Board b;
+		b.from_fen(fen);
+		Evaluation e;
+		b.evaluate(&e, &evaluator, true);
+		const vector<EvalTheme> themes = eval_themes(main_GUI._eval_components);
+		ASSERT_EQ(themes.size(), 8u) << fen;
+		int sum = 0;
+		for (const EvalTheme& t : themes) {
+			sum += t.total;
+			EXPECT_FALSE(t.terms.empty()) << fen;
+			EXPECT_EQ(t.terms.find("TOTAL"), string::npos) << fen;
+		}
+		EXPECT_EQ(sum, e._value) << fen;
+		EXPECT_EQ(themes[0].terms.find("material: "), 0u) << fen;
+		EXPECT_NE(themes[5].terms.find("king safety: "), string::npos) << fen;
+	}
+	EXPECT_TRUE(eval_themes("").empty());
+	EXPECT_TRUE(eval_themes("CHECKMATE\n").empty());
+}
+
 TEST(GuiPanel, EvalLabel) {
 	EXPECT_EQ(eval_label(40, 0), "+0.40");
 	EXPECT_EQ(eval_label(-125, 0), "-1.25");

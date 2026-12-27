@@ -2,8 +2,9 @@
 
 // Widgets of the GUI panel (immediate mode, raylib). Implementation in ui.cpp.
 //  - ui:: tokens: the only place with colours and sizes of the panel.
-//  - Ui: every coordinate is given on a 1280x720 page (UI_PAGE_W x UI_PAGE_H). begin_frame()
-//    scales the page to the window and centres it, so the layout never changes with the size.
+//  - Ui: every coordinate is given on a page, scaled to the window and centred (UiPage).
+//  - UiLayout: size of the page and places of the main parts for the shape of the window. Around
+//    16:9 the page is always 1280x720 (UI_PAGE_W x UI_PAGE_H).
 //  - A widget draws itself and returns true on the frame where it is clicked (press and
 //    release inside it). It never runs the action: see UiAction.
 //  - UiAction: what a click asks for. draw() stores it, the loop of main_gui.h runs it in the
@@ -31,6 +32,8 @@ namespace ui {
 	inline constexpr Color CHANCE_WHITE = { 224, 206, 186, 255 };
 	inline constexpr Color CHANCE_DRAW = { 141, 128, 117, 255 };
 	inline constexpr Color CHANCE_BLACK = { 57, 50, 47, 255 };
+	// Bar of an evaluation theme that favours Black (White: CHANCE_WHITE)
+	inline constexpr Color THEME_BLACK = { 140, 90, 64, 255 };
 
 	// Radii
 	inline constexpr float R_TILE = 12.0f;
@@ -63,8 +66,29 @@ enum class UiAction {
 // Scale and offset of the page in a window
 struct UiPage {
 	float scale = 1.0f, x = 0.0f, y = 0.0f;
-	static UiPage fit(int window_w, int window_h);
+	static UiPage fit(int window_w, int window_h, float page_w = UI_PAGE_W, float page_h = UI_PAGE_H);
 	Rectangle map(const Rectangle& r) const { return { x + r.x * scale, y + r.y * scale, r.width * scale, r.height * scale }; }
+};
+
+// Main parts of the page, in page units
+struct UiLayout {
+	// normal: board and column side by side. below: square and tall windows, the report goes under
+	// the board. wide: the column takes all the width.
+	enum class Kind { normal, below, wide };
+
+	Kind kind = Kind::normal;
+	float page_w = UI_PAGE_W, page_h = UI_PAGE_H;
+	Rectangle board = { 40.0f, 64.0f, 568.0f, 568.0f };
+	Rectangle bar = { 4.0f, 64.0f, 32.0f, 568.0f }; // chances beside the board
+	float row_top = 28.0f, row_bottom = 658.0f;     // middle of the player rows
+	float column_x = 640.0f, column_w = 624.0f;     // tabs, buttons and navigation
+	bool narrow = false;                            // column too thin for one row of tabs
+	float tile_y = 76.0f, tile_bottom = 556.0f;     // content of the tab
+	float primary_y = 572.0f, nav_y = 648.0f, bottom_y = 703.0f;
+	Rectangle report = { 0.0f, 0.0f, 0.0f, 0.0f };  // below: tile under the board
+
+	static UiLayout for_window(int window_w, int window_h);
+	float column_right() const { return column_x + column_w; }
 };
 
 class Ui {
@@ -76,7 +100,7 @@ public:
 	UiPage page;
 
 	// Loads the icons and the fonts; to call again when the window size changes
-	void load(int window_w, int window_h);
+	void load(int window_w, int window_h, const UiLayout& layout);
 	// Reads the mouse for this frame
 	void begin_frame(bool enabled = true);
 

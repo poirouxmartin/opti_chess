@@ -32,16 +32,54 @@ double ui::contrast(const Color a, const Color b) {
 	return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
 }
 
-UiPage UiPage::fit(const int window_w, const int window_h) {
+UiPage UiPage::fit(const int window_w, const int window_h, const float page_w, const float page_h) {
 	UiPage p;
-	p.scale = std::min(window_w / UI_PAGE_W, window_h / UI_PAGE_H);
-	p.x = (window_w - UI_PAGE_W * p.scale) / 2.0f;
-	p.y = (window_h - UI_PAGE_H * p.scale) / 2.0f;
+	p.scale = std::min(window_w / page_w, window_h / page_h);
+	p.x = (window_w - page_w * p.scale) / 2.0f;
+	p.y = (window_h - page_h * p.scale) / 2.0f;
 	return p;
 }
 
-void Ui::load(const int window_w, const int window_h) {
-	page = UiPage::fit(window_w, window_h);
+UiLayout UiLayout::for_window(const int window_w, const int window_h) {
+	constexpr float BELOW_UNDER = 1.36f; // under this ratio the board is larger with the report below it
+	constexpr float WIDE_FROM = 1.95f;   // a maximized 16:9 window (1920x1017, 1.89) stays normal
+	constexpr float WIDEST = 32.0f / 9.0f;
+	constexpr float SIDE = 1000.0f;      // shorter side of the page, report below
+	constexpr float NARROW_UNDER = 600.0f;
+	UiLayout l;
+	if (window_w <= 0 || window_h <= 0) return l;
+	const float ratio = (float)window_w / window_h;
+	if (ratio >= WIDE_FROM) {
+		l.kind = Kind::wide;
+		l.page_w = UI_PAGE_H * std::min(ratio, WIDEST);
+		l.column_w = l.page_w - 16.0f - l.column_x;
+		// The main buttons and the navigation share one row
+		l.tile_bottom = 616.0f;
+		l.primary_y = 628.0f;
+		l.nav_y = 636.0f;
+	}
+	else if (ratio < BELOW_UNDER) {
+		l.kind = Kind::below;
+		l.page_w = SIDE * std::max(1.0f, ratio);
+		l.page_h = SIDE / std::min(1.0f, ratio);
+		l.board = { 44.0f, 56.0f, 612.0f, 612.0f };
+		l.bar = { 4.0f, 56.0f, 34.0f, 612.0f };
+		l.row_bottom = 696.0f;
+		l.column_x = 672.0f;
+		l.column_w = l.page_w - 8.0f - l.column_x;
+		l.narrow = l.column_w < NARROW_UNDER;
+		l.tile_y = l.narrow ? 116.0f : 72.0f;
+		l.nav_y = l.narrow ? 628.0f : 676.0f;
+		l.primary_y = l.nav_y - 64.0f;
+		l.tile_bottom = l.primary_y - 8.0f;
+		l.bottom_y = l.page_h - 14.0f;
+		l.report = { 8.0f, 726.0f, l.page_w - 16.0f, l.page_h - 30.0f - 726.0f };
+	}
+	return l;
+}
+
+void Ui::load(const int window_w, const int window_h, const UiLayout& layout) {
+	page = UiPage::fit(window_w, window_h, layout.page_w, layout.page_h);
 	if (_icons.id == 0) {
 		_icons = LoadTexture("resources/images/ui_icons.png");
 		GenTextureMipmaps(&_icons);
