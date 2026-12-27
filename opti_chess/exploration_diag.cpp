@@ -1893,6 +1893,11 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 	return local_move;
 }
 
+bool Node::mates_now(const ChildLink& link) const {
+	return _board != nullptr && link._node != nullptr && link._node->_is_terminal
+		&& 2LL * link._node->_deep_evaluation._value * _board->get_color() > (long long)mate_value;
+}
+
 // Display continuation: July design (most explored, ties by searched value,
 // proven terminal wins first) with the August 2026 fallback (value-argmax)
 // ONLY when nothing was explored (stand-pat-ranked nodes). A raw
@@ -2520,23 +2525,23 @@ string Node::get_exploration_variants(const double alpha, const double beta, boo
 		if (main) {
 			// TODO: improve this sort
 
-			// Sort the children by GrogrosZero iteration count
+			// Sort the children by GrogrosZero iteration count, the moves that mate at once first
 			// REVIEW: check whether the vector is too slow
 			vector<pair<int, Move>> children_iterations;
 
 			for (auto const& [move, child_link] : _children) {
-				children_iterations.emplace_back(-child_link._chosen_iterations, move); // Negated to sort in descending order
+				children_iterations.emplace_back(mates_now(child_link) ? INT_MIN : -child_link._chosen_iterations, move); // Negated to sort in descending order
 			}
 
 			std::ranges::sort(children_iterations.begin(), children_iterations.end());
 
 			// TODO: use the move score as a secondary sort key
 
-			for (auto const& [neg_child_iterations, move] : children_iterations) {
+			for (auto const& [sort_key, move] : children_iterations) {
 				Node* child = _children[move]._node;
-				const int child_iterations = -neg_child_iterations;
 				const int child_chosen_iterations = _children[move]._chosen_iterations;
-				const bool new_quiescence = !quiescence && child_iterations == 0;
+				const int child_iterations = child_chosen_iterations;
+				const bool new_quiescence = !quiescence && child_iterations == 0 && sort_key != INT_MIN;
 
 				string child_variants;
 				child_variants.reserve(1024);

@@ -160,6 +160,23 @@ void GUI::stop_time() {
 	_time = false;
 }
 
+void GUI::check_flag() {
+	if (!_time || (_time_white > 0 && _time_black > 0))
+		return;
+	// The site decides who lost on time: ours is only a copy, late or early by a fraction of a second.
+	// Stopping it froze the bot in games that went on (a mate in one never played).
+	if (_binding_solo || _binding_full) {
+		_time_white = max<clock_t>(_time_white, 0);
+		_time_black = max<clock_t>(_time_black, 0);
+		return;
+	}
+	const bool white_flagged = _time_white <= 0;
+	stop_time();
+	if (white_flagged) _time_white = 0; else _time_black = 0;
+	debug_log("[flag] %s out of time", white_flagged ? "White" : "Black");
+	cout << (white_flagged ? "White" : "Black") << " lost on time" << endl;
+}
+
 // GUI constructor
 GUI::GUI() {
 }
@@ -406,21 +423,7 @@ bool GUI::update_date() {
 //	return true;
 //}
 
-// Draws the arrows from the values of the Monte Carlo algorithm
-void GUI::draw_exploration_arrows()
-{
-	// Vector of arrows to display
-	_grogros_arrows.clear();
-
-	if (!_root_exploration_node || !_root_exploration_node->_board) {
-		debug_log("[draw_exploration_arrows] root or root board null, skipping");
-		return;
-	}
-
-	// Use the pre-computed snapshot (taken under _tree_mutex in draw())
-	if (!_tree_snapshot.valid)
-		return;
-
+vector<Move> GUI::arrow_moves() const {
 	const Move best_move = _tree_snapshot.best_move;
 	const Move best_eval_move = _tree_snapshot.best_eval_move;
 
@@ -445,7 +448,7 @@ void GUI::draw_exploration_arrows()
 
 			// Has the move been explored by GrogrosZero, or only by the quiescence?
 			if (_tree_snapshot.iterations > 0) {
-				if (static_cast<float>(entry.chosen_iterations) / static_cast<float>(_tree_snapshot.iterations) > _arrow_rate) {
+				if (entry.mates || static_cast<float>(entry.chosen_iterations) / static_cast<float>(_tree_snapshot.iterations) > _arrow_rate) {
 					iterated_moves_vector.push_back(entry.move);
 				}
 			}
@@ -470,10 +473,29 @@ void GUI::draw_exploration_arrows()
 			iterated_moves_vector.push_back(best_move);
 		}
 	}
+	return iterated_moves_vector;
+}
+
+// Draws the arrows from the values of the Monte Carlo algorithm
+void GUI::draw_exploration_arrows()
+{
+	// Vector of arrows to display
+	_grogros_arrows.clear();
+
+	if (!_root_exploration_node || !_root_exploration_node->_board) {
+		debug_log("[draw_exploration_arrows] root or root board null, skipping");
+		return;
+	}
+
+	// Use the pre-computed snapshot (taken under _tree_mutex in draw())
+	if (!_tree_snapshot.valid)
+		return;
+
+	const vector<Move> moves = arrow_moves();
 
 	// Draw the arrows using snapshot data: every line first, so that none hides an evaluation
 	for (const bool ends : { false, true })
-		for (const Move move : iterated_moves_vector) {
+		for (const Move move : moves) {
 			// Find the arrow entry in the snapshot
 			auto it = std::find_if(_tree_snapshot.arrows.begin(), _tree_snapshot.arrows.end(),
 				[&](const TreeSnapshot::ArrowEntry& e) { return e.move == move; });
@@ -1569,7 +1591,8 @@ void GUI::update_snapshot(bool heavy) {
 				move == s.best_move,
 				move == s.best_eval_move,
 				child->_deep_evaluation._value,
-				child->_deep_evaluation.shown()._avg_score
+				child->_deep_evaluation.shown()._avg_score,
+				_root_exploration_node->mates_now(child_link)
 			});
 		}
 		// Buffer occupancy for the panel (bug #1 viz). O(1) reads of the

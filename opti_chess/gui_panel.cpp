@@ -46,10 +46,12 @@ vector<AnalysisLine> analysis_lines(const Node& root, const Move& best, const Mo
 	vector<pair<Move, const ChildLink*>> moves;
 	for (auto const& [move, link] : root._children)
 		if (link._node != nullptr && link._node->_board != nullptr) moves.push_back({ move, &link });
-	// The most explored moves, the two chosen ones always among them, then by value for the side to move
+	// The most explored moves, the two chosen ones and the mates always among them, then by value for the side to move
 	const auto chosen = [&](const Move& m) { return m == best || m == best_eval; };
 	std::sort(moves.begin(), moves.end(), [&](auto const& a, auto const& b) {
 		if (chosen(a.first) != chosen(b.first)) return chosen(a.first);
+		const bool mate_a = root.mates_now(*a.second), mate_b = root.mates_now(*b.second);
+		if (mate_a != mate_b) return mate_a;
 		return (int)a.second->_chosen_iterations > (int)b.second->_chosen_iterations;
 	});
 	if (moves.size() > max_lines) moves.resize(max_lines);

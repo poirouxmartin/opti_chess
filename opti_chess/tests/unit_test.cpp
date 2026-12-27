@@ -8148,6 +8148,58 @@ TEST(GuiMovePerf, BotMovesFollowItsClock) {
 	g_search_abort = prev_abort;
 }
 
+// The end of a game followed on chess.com: White's clock reaches zero on our side only, White then
+// plays 25.Kh1 on the site. The bot must still answer, with a mate.
+TEST(GuiMoveTree, BotFinishesASiteGameAfterZero) {
+	const PoolSizing prev_sizing = g_shared_pool_sizing;
+	const bool prev_set = g_shared_pool_sizing_set, prev_dag = g_tt_node_dag, prev_tt = g_tt_main_search, prev_abort = g_search_abort;
+	g_shared_pool_sizing.board_length = 50000;
+	g_shared_pool_sizing.node_length = 50000;
+	g_shared_pool_sizing.tt_length = 50000;
+	g_shared_pool_sizing_set = true;
+	GUI* const gui = new GUI(); // never deleted: its worker thread runs until the process ends
+	std::thread ui([gui] {
+		gui->init_buffers();
+		Board start;
+		start.from_fen("r5k1/1pp2pp1/7p/3b4/p2p1B1P/P2P2q1/1P4rR/R1Q3K1 w - - 0 25");
+		ASSERT_TRUE(gui->install_position(start));
+		gui->_game_tree = GameTree(*gui->_board);
+		gui->_binding_solo = true; // reads the site, clicks nothing (_click_bind stays off)
+		gui->_time_white = 50;
+		gui->_time_black = 45200;
+		gui->_last_player = true;
+		gui->start_time();
+		bool answered = false;
+		const auto t0 = std::chrono::steady_clock::now();
+		while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(8)) { // the frame loop of main_gui.h
+			gui->check_flag();
+			if (!gui->_board->_game_over_checked) gui->_board->is_game_over(3);
+			if (gui->_board->_game_over_value != unterminated) break;
+			gui->grogros_analysis(0);
+			if (gui->_board->_player) {
+				if (!answered && gui->_time_white <= 0 && std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(300)) {
+					Move kh1(0, 6, 0, 7);
+					ASSERT_TRUE(gui->play_move_keep(kh1));
+					answered = true;
+				}
+			}
+			else
+				gui->play_grogros_zero_move();
+			gui->update_time();
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		gui->stop_compute(__FUNCTION__);
+		EXPECT_TRUE(answered);
+		EXPECT_EQ((int)gui->_board->_game_over_value, (int)black_win) << gui->_board->to_fen();
+	});
+	ui.join();
+	g_shared_pool_sizing = prev_sizing;
+	g_shared_pool_sizing_set = prev_set;
+	g_tt_node_dag = prev_dag;
+	g_tt_main_search = prev_tt;
+	g_search_abort = prev_abort;
+}
+
 TEST(Puzzle, TempAutopsy16) {
     static Evaluator evaluator;
     const char* fen = "r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2b1/PqP3PP/7K w - - 0 25";

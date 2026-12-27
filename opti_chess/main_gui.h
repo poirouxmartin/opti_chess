@@ -615,13 +615,7 @@ inline int main_ui() {
 		}
 
 		// Flag fall: a clock reaching zero stops the game clock (it used to go negative)
-		if (main_GUI._time && (main_GUI._time_white <= 0 || main_GUI._time_black <= 0)) {
-			const bool white_flagged = main_GUI._time_white <= 0;
-			main_GUI.stop_time();
-			if (white_flagged) main_GUI._time_white = 0; else main_GUI._time_black = 0;
-			debug_log("[flag] %s out of time", white_flagged ? "White" : "Black");
-			cout << (white_flagged ? "White" : "Black") << " lost on time" << endl;
-		}
+		main_GUI.check_flag();
 
 		// W - Zobrist key of the current position
 		if (IsKeyPressed(KEY_W)) {

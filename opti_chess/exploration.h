@@ -395,6 +395,10 @@ public:
 	// proven terminal wins first; value-argmax fallback when unexplored.
 	Move get_display_continuation_move() const;
 
+	// True for a move that mates at once. The search never visits a finished position: such a move has
+	// no visit at all, so a list sorted or filtered by visits must look for it
+	bool mates_now(const ChildLink& link) const;
+
 	// Resets the node and its children, and deletes them all
 	void reset(bool recursive = true);
 

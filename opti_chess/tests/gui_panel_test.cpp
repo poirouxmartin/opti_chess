@@ -230,3 +230,62 @@ TEST(GuiPanel, PlayersAndMinutes) {
 	EXPECT_EQ(gui._initial_time_white, 300000);
 	EXPECT_EQ(gui._initial_time_black, 300000);
 }
+
+// The end of a game on chess.com (2026-12-26): White had two seconds left on our clock, less than on
+// the site. Our clock reached zero, the game was stopped and the bot never played its mate in one.
+TEST(GuiPanel, OurClockDoesNotStopAGameOfASite) {
+	GUI gui;
+	Board b;
+	b.from_fen("r5k1/1pp2pp1/7p/3b4/p2p1B1P/P2P2q1/1P4rR/R1Q3K1 w - - 0 25");
+	gui._board = &b;
+	for (const bool solo : { true, false }) {
+		gui._binding_solo = solo;
+		gui._binding_full = !solo;
+		gui._time_white = -20;
+		gui._time_black = 45200;
+		gui._time = true;
+		gui.check_flag();
+		EXPECT_TRUE(gui._time) << "the site decides who lost on time";
+		EXPECT_EQ(gui._time_white, 0);
+		EXPECT_EQ(gui._time_black, 45200);
+	}
+	// A game of our own ends when a flag falls
+	gui._binding_solo = gui._binding_full = false;
+	gui._last_player = true;
+	gui._last_move_clock = clock();
+	gui.check_flag();
+	EXPECT_FALSE(gui._time);
+	EXPECT_EQ(gui._time_white, 0);
+	gui._board = nullptr;
+}
+
+// Same game: 25...Rxh2# and 25...Rg1# both mate. The search gives no visit to a finished position, so
+// both were at the end of the 46 variations and Rxh2# had neither a row nor an arrow.
+TEST(GuiPanel, EveryMateInOneIsShown) {
+	static Evaluator evaluator;
+	if (!monte_board_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_board_buffer.init(ps.board_length); }
+	if (!monte_node_buffer._init) { PoolSizing ps = compute_pool_sizing(); monte_node_buffer.init(ps.node_length); }
+	monte_node_buffer.reset(); monte_board_buffer.reset(); node_map.clear(); transposition_table.clear();
+	Board b;
+	b.from_fen("r5k1/1pp2pp1/7p/3b4/p2p1B1P/P2P2q1/1P4rR/R1Q4K b - - 1 25");
+	Node root(&b);
+	GUI gui;
+	gui._root_exploration_node = &root;
+	root.grogros_zero(&monte_board_buffer, &evaluator, 0.005, 5.0, 1.10, 2000, 10);
+	gui.update_snapshot(true);
+	gui.refresh_snapshot();
+	const auto& s = gui._tree_snapshot;
+	EXPECT_EQ(b.move_label(s.best_move).back(), '1') << "the move the bot plays mates (0-1)";
+	const vector<Move> drawn = gui.arrow_moves();
+	const string first_lines = s.exploration_variants.substr(0, 250);
+	for (const char* mate : { "Rxh2#", "Rg1#" }) {
+		const string label = mate;
+		EXPECT_TRUE(std::any_of(drawn.begin(), drawn.end(), [&](const Move& m) { return b.move_label(m).starts_with(label); })) << label << ": no arrow";
+		EXPECT_TRUE(std::any_of(s.lines.begin(), s.lines.end(), [&](const AnalysisLine& l) { return l.label == label; })) << label << ": no row";
+		EXPECT_NE(first_lines.find(label.substr(1)), string::npos) << label << ": not among the first variations";
+	}
+	EXPECT_EQ(first_lines.find("25... "), 0u) << "a mate is not a quiescence move, no parenthesis";
+	gui._root_exploration_node = nullptr;
+	recycle_detached_node(&root);
+	monte_node_buffer.reset(); monte_board_buffer.reset(); node_map.clear();
+}

@@ -387,6 +387,7 @@ public:
 			bool is_best_eval_move;
 			int eval_value;
 			float eval_avg_score;
+			bool mates; // at once: no visit, shown all the same
 		};
 		vector<ArrowEntry> arrows;
 		// Header display rule: show the BEST line found (best score), not the
@@ -633,6 +634,9 @@ public:
 	// Stops the clock
 	void stop_time();
 
+	// Flag fall: a clock at zero ends the game, except on a chess site, which keeps the real clock
+	void check_flag();
+
 	// Updates the clocks of the players
 	void update_time();
 
@@ -666,6 +670,9 @@ public:
 
 	// Draws the arrows from the values of the Monte Carlo algorithm
 	void draw_exploration_arrows();
+
+	// Moves whose arrow is drawn, in drawing order
+	vector<Move> arrow_moves() const;
 
 	// Draws the line of an arrow, then the disc at its end with the evaluation
 	void draw_arrow_line(const TreeSnapshot::ArrowEntry& arrow, Color c);
