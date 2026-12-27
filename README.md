@@ -359,6 +359,7 @@ Benchmarks are reproducible from the repository: `perft-suite full` and `bench` 
 | [`opti_chess/docs/ARCHITECTURE.md`](opti_chess/docs/ARCHITECTURE.md) | Older architecture note, superseded by `docs/ARCHITECTURE.md`, kept for history |
 | [`opti_chess/ALGORITHMS.md`](opti_chess/ALGORITHMS.md) | Implementation-level reference: sign conventions, mate encoding, `Node` invariants, GrogrosZero loop, quiescence, TT semantics |
 | [`opti_chess/BUGFIXES.md`](opti_chess/BUGFIXES.md) | Ledger of algorithmic bugs — symptom, root cause, fix — including the ones still open, ranked by severity |
+| [`docs/RELEASE.md`](docs/RELEASE.md) | Puzzle results and estimated Elo of every version, and how to measure them |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Reproducible perft and bench numbers, before/after each optimisation |
 | [`opti_chess/BENCHMARKS.md`](opti_chess/BENCHMARKS.md) | Older benchmark notes |
 | [`docs/AUDIT.md`](docs/AUDIT.md) | Engine audit of 2026-10-12: architecture map, bug table with status, headless harness, before/after speed, structure decision |

@@ -1,0 +1,54 @@
+# Release figures
+
+Rule (Martin, 2026-12-26): **every version handed over comes with its Lichess puzzle results and its
+estimated Elo, compared with the previous version.** A version without these figures is not finished.
+
+## What to give
+
+1. Lichess puzzles: number, solved, rate, time per move, at 500 iterations (deterministic) and at 0.1 s
+   per move, with the lost and won puzzles against the previous version.
+2. Estimated Elo with its 95 % interval: a match on the clock against Stockfish limited to 1800, same
+   openings for both versions, and, when the search or the evaluation changed, a direct match against the
+   previous version.
+3. The conditions: machine, games in parallel, pace, number of games, exact commits.
+4. What is measured, what is estimated, what is not proven.
+
+## How to measure
+
+- Puzzles, from `opti_chess/`, `OPTI_SEED=42`: `opti_chess_tests --gtest_filter=Puzzle.LichessBenchmark5000`
+  with `OPTI_PUZZLE_NODES=500`, then without it and with `OPTI_PUZZLE_TIME=0.1`. `OPTI_BENCH_LOG` gives one
+  line per puzzle; `OPTI_PUZZLE_SKIP` and `OPTI_PUZZLE_MAX` split the run into parts. Compare two versions on
+  the puzzles that changed: chi2 = (|lost - won| - 1)^2 / (lost + won), significant above 3.84.
+- Elo: `python scripts/strength_match.py --engine <cli> --stockfish <path> --sf-elo 1800 --tc 10+0.1
+  --rounds 4 --concurrency 4` (200 games). Direct match: `--opponent-uci <previous cli>`.
+- Measures on the clock need a quiet machine: nothing heavy next to them, versions one after the other.
+
+## How to read them
+
+- 1800 is the scale of Stockfish's `UCI_Elo`, at a fast pace, between engines. The estimate is
+  1800 + the measured difference. It is not a FIDE, chess.com or Lichess rating.
+- 200 games give about ±45 Elo: a difference of 10 Elo between two versions cannot be seen. A few
+  thousand games would be needed.
+- The gap in direct matches is usually larger than the gap against another engine.
+
+## Versions
+
+| Version | Puzzles, 500 iterations | Puzzles, 0.1 s per move | Against Stockfish 1800 (200 games) | Estimated Elo |
+|---|---|---|---|---|
+| `858f03c` (main, 2026-12-25) | 4093/5000, 81.9 % | 4087/5000, 81.7 % | 66.0 %, +115 [+71, +163] (measured on 2026-12-25) | about 1915 [1871, 1963] |
+| `03fc973` (test, 2026-12-26) | 4088/5000, 81.8 % | 4081/5000, 81.6 % | 68.8 %, +137 [+91, +188] | about 1937 [1891, 1988] |
+| `dev/poiroux/version-2712` (2026-12-27) | 4073/5000, 81.5 % | 4087/5000, 81.7 % | 68.2 %, +133 [+87, +183] | about 1933 [1887, 1983] |
+
+Changes against the previous version:
+
+- `03fc973`: 500 iterations, 5 puzzles lost and 0 won (chi2 3.20); 0.1 s, 38 lost and 32 won (chi2 0.36).
+- `version-2712`: 500 iterations, 77 lost and 62 won (chi2 1.41); 0.1 s, 74 lost and 80 won (chi2 0.16). Direct
+  match of 600 games at 1500 iterations per move: 54.6 %, +32 Elo [+8, +56].
+
+Measured: the puzzles and the scores of the matches. Estimated: the Elo column. Not proven: any order between these three
+versions against Stockfish (the intervals overlap widely), and the level against humans.
+
+Conditions of 2026-12-27: PC with 24 threads, Windows 11, one search thread per engine. Puzzles in 4 parts at the same
+time, quiet machine. Matches against Stockfish 17.1, 10+0.1, 25 openings with both colours, 4 rounds, 6 games
+at the same time, other programs using part of the processor. The commits after the evaluation change only
+touch the interface, so the engine of `version-2712` is the one measured.
