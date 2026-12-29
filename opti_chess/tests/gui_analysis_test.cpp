@@ -1,0 +1,196 @@
+// Analysis and play in the GUI, without a window: the worker's own batches (GUI::search_batch) and
+// GUI::play_move_keep, on Fine #70. Verdicts of the positions: Stockfish 17 (fine70_verdicts.h).
+#include <gtest/gtest.h>
+#include <random>
+#include <thread>
+#include "gui.h"
+#include "uci.h"
+#include "zobrist.h"
+#include "exploration.h"
+#include "fine70_verdicts.h"
+
+static const char* const FINE70 = "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1";
+
+// Runs `body` on its own thread, hence with its own small arenas, and restores the globals
+template <class F> static void with_gui(const char* fen, const int pool, F body) {
+	const PoolSizing prev_sizing = g_shared_pool_sizing;
+	const bool prev_set = g_shared_pool_sizing_set, prev_dag = g_tt_node_dag, prev_tt = g_tt_main_search, prev_abort = g_search_abort;
+	g_shared_pool_sizing.board_length = g_shared_pool_sizing.node_length = pool;
+	g_shared_pool_sizing.tt_length = 50000;
+	g_shared_pool_sizing_set = true;
+	g_tt_node_dag = true;
+	g_tt_main_search = false;
+	GUI* const gui = new GUI(); // never deleted: its worker thread, when used, runs until the process ends
+	std::thread ui([&] {
+		gui->init_buffers();
+		Board start;
+		start.from_fen(fen);
+		ASSERT_TRUE(gui->install_position(start));
+		gui->_game_tree = GameTree(*gui->_board);
+		body(*gui);
+	});
+	ui.join();
+	g_shared_pool_sizing = prev_sizing;
+	g_shared_pool_sizing_set = prev_set;
+	g_tt_node_dag = prev_dag;
+	g_tt_main_search = prev_tt;
+	g_search_abort = prev_abort;
+}
+
+// The worker from its start to its stop after `iterations`, on this thread; `after` runs where the
+// GUI shows the values: after each batch
+template <class F> static void analyse(GUI& gui, const int iterations, F after) {
+	g_search_abort.store(false);
+	node_map.clear();
+	transposition_table.clear();
+	ASSERT_TRUE(gui._deferred_free.drain(gui._root_exploration_node));
+	long long since_refresh = 0;
+	g_dag_last_reach = 0;
+	for (int done = 100; done <= iterations; done += 100) {
+		gui.search_batch(100, since_refresh);
+		after(done);
+	}
+}
+
+static Move move_of(GUI& gui, const string& uci) {
+	for (auto const& [m, link] : gui._root_exploration_node->_children)
+		if (link._node != nullptr && move_to_uci(*gui._board, m) == uci) return m;
+	return Move();
+}
+
+// Fine #70, one analysis left running. The values shown between two exact refreshes of the graph drifted:
+// Kb1, the only winning move, fell to 0 while the draws Ka2 and Kb2 rose to +974, again and again,
+// whatever the time spent. From 10000 iterations (the bound of Endgame.Fine70ExactDagSolvesLadder) on,
+// every value the GUI shows must be the right one. The last
+// iteration is past the 210000 nodes of the report.
+TEST(GuiAnalysis, Fine70ValuesStayRightWhateverTheTime) {
+	with_gui(FINE70, 60000, [](GUI& gui) {
+		int wrong = 0, shown = 0, lowest_win = INT_MAX, highest_draw = INT_MIN;
+		analyse(gui, 230000, [&](const int done) {
+			if (done < 10000) return;
+			for (auto const& [m, link] : gui._root_exploration_node->_children) {
+				if (link._node == nullptr) continue;
+				const int value = link._node->_deep_evaluation._value;
+				const bool wins = move_to_uci(*gui._board, m) == "a1b1";
+				if (wins) lowest_win = min(lowest_win, value);
+				else highest_draw = max(highest_draw, value);
+				shown++;
+				if (wins ? value < 400 : value >= 200) {
+					if (wrong++ < 5) cout << "  wrong at " << done << ": " << move_to_uci(*gui._board, m) << " " << value << endl;
+				}
+			}
+		});
+		cout << "  nodes " << gui._root_exploration_node->_nodes << ", values shown " << shown << ", wrong " << wrong
+			<< ", lowest Kb1 " << lowest_win << ", highest other " << highest_draw << endl;
+		EXPECT_GE(gui._root_exploration_node->_nodes, 210000);
+		EXPECT_EQ(wrong, 0);
+	});
+}
+
+// Then the analysis is stopped and moves are played: White any move shown as winning, Black any move,
+// with or without more analysis in between. No move shown as winning may be a draw, and no reply may
+// be shown as holding (0) when the position is lost: a winning move back to a position already played
+// was, for the search counted it as a repetition.
+TEST(GuiAnalysis, Fine70MovesShownAsWinningKeepTheWin) {
+	int checked = 0, unknown = 0, false_wins = 0, false_draws = 0, stopped = 0, plies = 0;
+	for (int seed = 0; seed < 6; seed++) {
+		with_gui(FINE70, 60000, [&](GUI& gui) {
+			std::mt19937 rng(seed);
+			auto check = [&](const int iterations) {
+				for (auto const& [m, link] : gui._root_exploration_node->_children) {
+					if (link._node == nullptr) continue;
+					Board b = *gui._board;
+					b.make_move(m, false, true);
+					const int verdict = fine70_verdict(b.to_fen());
+					const int value = link._node->_deep_evaluation._value;
+					if (verdict == -2) { unknown++; continue; }
+					checked++;
+					const bool false_win = verdict <= 0 && value >= 200;
+					const bool false_draw = verdict == 1 && abs(value) < 50 && iterations >= 2000;
+					false_wins += false_win;
+					false_draws += false_draw;
+					if ((false_win || false_draw) && false_wins + false_draws <= 5)
+						cout << "  seed " << seed << (false_win ? " false win " : " false draw ") << value << " after " << iterations << ": " << b.to_fen() << endl;
+				}
+			};
+			const int first = 10000 + (int)(rng() % 20) * 100;
+			analyse(gui, first, [](int) {});
+			check(first);
+			static const int more[] = { 0, 0, 100, 500, 2000, 4000 };
+			for (int ply = 0; ply < 16; ply++, plies++) {
+				if (gui._root_exploration_node->_children.empty()) analyse(gui, 500, [](int) {});
+				const bool white = gui._board->_player;
+				vector<Move> choices;
+				for (auto const& [m, link] : gui._root_exploration_node->_children)
+					if (link._node != nullptr && (!white || link._node->_deep_evaluation._value >= 200)) choices.push_back(m);
+				if (choices.empty()) { stopped++; break; }
+				ASSERT_TRUE(gui.play_move_keep(choices[rng() % choices.size()]));
+				if (gui._board->_got_moves <= 0) break;
+				check(0);
+				const int n = more[rng() % 6];
+				if (n > 0) { analyse(gui, n, [](int) {}); check(n); }
+			}
+		});
+	}
+	cout << "  plies " << plies << ", values checked " << checked << " (outside the table " << unknown << "), false wins " << false_wins
+		<< ", false draws " << false_draws << ", games without a winning move left " << stopped << endl;
+	EXPECT_GT(checked, 500);
+	EXPECT_EQ(false_wins, 0);
+	EXPECT_EQ(false_draws, 0);
+	EXPECT_EQ(stopped, 0);
+}
+
+// A shared node carries the counters of the line that created it. The board of the game took them: the
+// PGN of 2026-12-27 has no moves 29 and 44 and two moves 33, and the 50-move clock was as wrong.
+TEST(GuiAnalysis, PlayedMovesKeepTheCountersOfTheGame) {
+	with_gui(FINE70, 60000, [](GUI& gui) {
+		Board game;
+		game.from_fen(FINE70);
+		for (const char* uci : { "a1b1", "a7b8", "b1c2", "b8c7", "c2b3", "c7b7", "b3c2", "b7a7", "c2b2", "a7b7" }) {
+			analyse(gui, 2000, [](int) {});
+			const Move move = move_of(gui, uci);
+			ASSERT_FALSE(move.is_null_move()) << uci;
+			ASSERT_TRUE(gui.play_move_keep(move)) << uci;
+			game.make_move(move, false, true);
+			EXPECT_EQ(gui._board->to_fen(), game.to_fen()) << uci;
+		}
+	});
+}
+
+// Two games of 2026-12-27: the user plays the moves of an older version by hand, on another clock. Its
+// clock here reached zero and the bot played no more. Its own flag still ends the game.
+TEST(GuiAnalysis, BotPlaysOnWhenItsOpponentsClockIsAtZero) {
+	with_gui("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 50000, [](GUI& gui) {
+		gui._white_player = gui._grogros_zero_name;
+		gui._time_white = 20000;
+		gui._time_black = 60;
+		gui._last_player = true;
+		gui.start_time();
+		int bot_moves_at_zero = 0;
+		const auto t0 = std::chrono::steady_clock::now();
+		while (bot_moves_at_zero < 2 && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(20)) { // the frame loop of main_gui.h
+			gui.check_flag();
+			gui.grogros_analysis(0);
+			if (gui._board->_player) {
+				const bool at_zero = gui._time_black <= 0;
+				gui.play_grogros_zero_move();
+				if (at_zero && !gui._board->_player) bot_moves_at_zero++;
+			}
+			else if (gui._time_black <= 0) {
+				Board b(*gui._board, true, true);
+				b.get_moves();
+				ASSERT_TRUE(gui.play_move_keep(b._moves[0]));
+			}
+			gui.update_time();
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		gui.stop_compute(__FUNCTION__);
+		EXPECT_EQ(bot_moves_at_zero, 2) << gui._board->to_fen();
+		EXPECT_TRUE(gui._time);
+		EXPECT_EQ(gui._time_black, 0);
+		gui._time_white = -5;
+		gui.check_flag();
+		EXPECT_FALSE(gui._time) << "the bot's own flag ends the game";
+		EXPECT_EQ(gui._time_white, 0);
+	});
+}

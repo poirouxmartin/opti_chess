@@ -1519,6 +1519,17 @@ void GUI::run_puzzle_headless(double time_s, const std::function<bool()>& next_f
 	cout << endl;
 }
 
+// DAG: refreshes the whole graph at the end of a batch only when due (the cadence
+// grogros_zero uses inside one call), not after every batch
+void GUI::search_batch(int iterations, long long& since_refresh) {
+	since_refresh += iterations;
+	const bool refresh_due = since_refresh >= dag_refresh_period(g_dag_last_reach);
+	g_dag_skip_final_refresh = !refresh_due;
+	_root_exploration_node->grogros_zero(&monte_board_buffer, _grogros_eval, _alpha, _beta, _gamma, iterations, _quiescence_depth);
+	g_dag_skip_final_refresh = false;
+	if (refresh_due) since_refresh = 0;
+}
+
 // Background computation thread: runs grogros_zero in a tight loop
 // Populates _tree_snapshot from the current root node.
 // Caller must ensure no concurrent modification (lock held, or worker stopped).
@@ -1779,14 +1790,7 @@ void GUI::compute_worker() {
 			// main thread only reads the snapshot, so long iterations never
 			// block the UI anymore.
 			std::lock_guard<std::mutex> lock(_tree_mutex);
-			// DAG: refresh the whole graph at the end of a batch only when due (the cadence
-			// grogros_zero uses inside one call), not after every batch of 100 iterations
-			dag_since_refresh += worker_batch;
-			const bool dag_refresh_due = dag_since_refresh >= dag_refresh_period(g_dag_last_reach);
-			g_dag_skip_final_refresh = !dag_refresh_due;
-			_root_exploration_node->grogros_zero(&monte_board_buffer, _grogros_eval, _alpha, _beta, _gamma, worker_batch, _quiescence_depth);
-			g_dag_skip_final_refresh = false;
-			if (dag_refresh_due) dag_since_refresh = 0;
+			search_batch(worker_batch, dag_since_refresh);
 
 			// Take snapshot while holding the lock; it is published under
 			// _snapshot_mutex and the main thread reads only its own copy.

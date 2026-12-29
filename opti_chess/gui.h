@@ -821,6 +821,10 @@ public:
 	// Background computation thread: runs grogros_zero in a tight loop
 	void compute_worker();
 
+	// One batch of the worker's analysis (tree lock held, or worker stopped).
+	// since_refresh: iterations since the last refresh of the graph, kept by the caller
+	void search_batch(int iterations, long long& since_refresh);
+
 	// Updates the tree snapshot from the current root node (called from worker and inline paths)
 	void update_snapshot(bool heavy = true);
 	// The last snapshot of a stopped worker is a light one: brings its lines, depth and variations

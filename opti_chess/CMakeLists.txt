@@ -221,6 +221,7 @@ add_executable(opti_chess_tests
     tests/rules_test.cpp
     tests/uci_test.cpp
     tests/gui_panel_test.cpp
+    tests/gui_analysis_test.cpp
 )
 target_link_libraries(opti_chess_tests PRIVATE engine_lib GTest::gtest_main)
 target_compile_features(opti_chess_tests PRIVATE cxx_std_20)
