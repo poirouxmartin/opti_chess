@@ -23,6 +23,9 @@ estimated Elo, compared with the previous version.** A version without these fig
   --rounds 4 --concurrency 4` (200 games). Direct match: `--opponent-uci <previous cli>`.
 - Measures on the clock need a quiet machine: nothing heavy next to them, versions one after the other.
 
+- Reference of the "Lichess puzzles" button of the GUI (`TESTS-TAB.md`), at each version installed:
+  `python scripts/puzzle_reference.py <opti_chess.exe of that version> <its name>` writes `tests/lichess_5000_ref.txt`.
+
 ## How to read them
 
 - 1800 is the scale of Stockfish's `UCI_Elo`, at a fast pace, between engines. The estimate is

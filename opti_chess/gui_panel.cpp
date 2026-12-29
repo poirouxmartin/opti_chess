@@ -1,5 +1,5 @@
-// The part of the GUI around the board: player rows, chances bar and the four tabs on the right
-// (Play, Analysis, Position, Settings). Positions are on the page of ui.h; UiLayout places the main
+// The part of the GUI around the board: player rows, chances bar and the five tabs on the right
+// (Play, Analysis, Position, Tests in gui_tests_tab.cpp, Settings). Positions are on the page of ui.h; UiLayout places the main
 // parts for the shape of the window, each tab draws itself in the tile it receives.
 //  - A click only stores a UiAction; the loop of main_gui.h runs it like the matching key.
 //  - The analysis screen reads the TreeSnapshot, never the search tree.
@@ -13,7 +13,7 @@ bool get_boost_mode(); // gui.cpp
 
 namespace {
 	constexpr float PAD = 16.0f; // inside a tile
-	constexpr float TAB_W = 624.0f; // widest content of the Play, Position and Settings tabs
+	constexpr float TAB_W = 624.0f; // widest content of the tabs, Analysis aside
 	constexpr float PRIMARY_H = 56.0f, BUTTON_H = 40.0f, GAP = 8.0f;
 	constexpr float WIDE_FIGURES = 860.0f; // tile where the chances fit beside the figures
 	constexpr Color NO_BORDER = { 0, 0, 0, 0 };
@@ -207,15 +207,26 @@ void GUI::draw_panel() {
 	// Tabs: one row, or two when the column is narrow
 	const UiLayout& l = _layout;
 	const float x0 = l.column_x, right = l.column_right();
-	const pair<Icon, Txt> tabs[4] = { { Icon::play, Txt::play }, { Icon::chart, Txt::analysis }, { Icon::board, Txt::position }, { Icon::gear, Txt::settings } };
-	const int per_row = l.narrow ? 2 : 4;
-	const float tab_w = (min(l.column_w, TAB_W) - 4.0f * (per_row - 1)) / per_row;
-	const float tab_y = l.tile_y - 12.0f - 48.0f - (l.narrow ? 52.0f : 0.0f);
-	for (int i = 0; i < 4; i++)
-		if (_ui.button({ x0 + (i % per_row) * (tab_w + 4.0f), tab_y + (i / per_row) * 52.0f, tab_w, 48.0f }, tabs[i].first, tr(tabs[i].second), "", _tab == (UiTab)i ? St::on : St::ghost))
-			_tab = (UiTab)i;
+	constexpr int TABS = (int)UiTab::count;
+	struct { UiTab tab; Icon icon; Txt label; } const tabs[TABS] = { { UiTab::play, Icon::play, Txt::play }, { UiTab::analysis, Icon::chart, Txt::analysis },
+		{ UiTab::position, Icon::board, Txt::position }, { UiTab::tests, Icon::flask, Txt::tests }, { UiTab::settings, Icon::gear, Txt::settings } };
+	const int per_row = l.narrow ? 3 : TABS;
+	float tab_y = l.tile_y - 12.0f - 48.0f - (l.narrow ? 52.0f : 0.0f);
+	for (int from = 0; from < TABS; from += per_row, tab_y += 52.0f) {
+		// Same width for all, or what each name needs when the column is narrow
+		const int to = min(TABS, from + per_row), count = to - from;
+		const float room = min(l.column_w, TAB_W) - 4.0f * (count - 1), icon = l.narrow ? 16.0f : 20.0f;
+		float needed = 0.0f;
+		for (int i = from; i < to; i++) needed += _ui.button_width(tr(tabs[i].label), "");
+		float x = x0;
+		for (int i = from; i < to; i++) {
+			const float w = l.narrow ? _ui.button_width(tr(tabs[i].label), "") + (room - needed) / count : room / count;
+			if (_ui.button({ x, tab_y, w, 48.0f }, tabs[i].icon, tr(tabs[i].label), "", _tab == tabs[i].tab ? St::on : St::ghost, icon)) _tab = tabs[i].tab;
+			x += w + 4.0f;
+		}
+	}
 
-	// Wide window: the three small tabs leave room for the report beside them. Outside the Analysis tab
+	// Wide window: the small tabs leave room for the report beside them. Outside the Analysis tab
 	// it hides with the arrows, like the chances bar
 	Rectangle tile = { x0, l.tile_y, l.column_w, l.tile_bottom - l.tile_y };
 	const auto draw_report_tile = [&](const Rectangle& r, const bool with_pgn) {
@@ -234,6 +245,8 @@ void GUI::draw_panel() {
 	case UiTab::analysis: draw_analysis_tab(analysed); break;
 	case UiTab::position: draw_position_tab(tile); break;
 	case UiTab::settings: draw_settings_tab(tile); break;
+	case UiTab::tests: draw_tests_tab(tile); break;
+	default: break;
 	}
 	if (l.kind == UiLayout::Kind::below) draw_report_tile(l.report, false);
 

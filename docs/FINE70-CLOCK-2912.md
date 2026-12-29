@@ -153,7 +153,8 @@ was not checked. On the clock the games differ (192 of 200).
 
 ## 6. Two tests already red on the base
 
-Neither was modified.
+Both were adapted afterwards, with Martin's agreement of 2026-12-29: new checksum for the first one, another start position
+(without the pawns b4 and h5) for the second one. The reasons are in the commit message.
 
 - `EvalIdentity.FullEvaluationGolden`: the evaluation changed on purpose. With the king evaluation of `858f03c` (before `47d7614`,
   `a26a969`, `a077117`) and `OPTI_PP_PIECES=1` (before `4b26341`, `8de0c39`) the checksum is again the expected

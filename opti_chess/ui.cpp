@@ -129,6 +129,15 @@ void Ui::box(const Rectangle& r, const float radius, const Color fill, const Col
 	rounded({ r.x + BORDER, r.y + BORDER, r.width - 2 * BORDER, r.height - 2 * BORDER }, radius - BORDER, fill);
 }
 
+void Ui::line(const Vector2 from, const Vector2 to, const float width, const Color c) {
+	const auto at = [this](const Vector2 p) { return Vector2{ page.x + p.x * page.scale, page.y + p.y * page.scale }; };
+	DrawLineEx(at(from), at(to), width * page.scale, c);
+}
+
+void Ui::ring(const float x, const float y_mid, const float radius, const Color c) {
+	DrawRing({ page.x + x * page.scale, page.y + y_mid * page.scale }, (radius - 1.5f) * page.scale, radius * page.scale, 0.0f, 360.0f, 36, c);
+}
+
 float Ui::text_width(const std::string& s, const Size size, const bool bold) const {
 	return MeasureTextEx(_fonts[bold][(int)size], s.c_str(), font_px(size), 0.0f).x / page.scale;
 }

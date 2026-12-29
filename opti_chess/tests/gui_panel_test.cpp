@@ -23,6 +23,7 @@ TEST(Ui, TextContrastMeetsAA) {
 		{ "accent on tile", ui::ACCENT_TEXT, ui::TILE }, { "accent on button", ui::ACCENT_TEXT, ui::TILE_RAISED },
 		{ "main button", ui::ON_ACCENT, ui::ACCENT }, { "clock to move", ui::ON_ACCENT, ui::CHANCE_WHITE },
 		{ "best arrow", ui::ON_ACCENT, ui::ACCENT_TEXT }, { "other arrow", ui::ON_ACCENT, ui::DIM },
+		{ "passed on tile", ui::GOOD, ui::TILE }, { "passed on selected row", ui::GOOD, ui::TILE_RAISED },
 	};
 	for (auto const& p : pairs) EXPECT_GE(ui::contrast(p.text, p.back), 4.5) << p.name;
 	EXPECT_NEAR(ui::contrast(BLACK, WHITE), 21.0, 0.01);

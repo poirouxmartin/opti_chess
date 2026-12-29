@@ -12,7 +12,7 @@
 //  - Search toggles copied into the globals when an analysis starts: _tt_main_search (default off)
 //    and _tt_node_dag (default on in the GUI). Debug logging with OPTI_DEBUG=1 (debug_log).
 //  - worker_status_text() / buffer_status_text() are pure helpers for the status panels (unit-testable).
-// See also: gui.cpp, gui_panel.cpp (tabs, player rows), ui.h (widgets), main_gui.h, game_tree.h, exploration.h, docs/ENVIRONMENT.md.
+// See also: gui.cpp, gui_panel.cpp (tabs, player rows), gui_tests_tab.cpp, ui.h (widgets), main_gui.h, game_tree.h, exploration.h, docs/ENVIRONMENT.md.
 
 #include "time.h"
 #include <string>
@@ -26,12 +26,14 @@
 #include <chrono>
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <process.h>
 #include "board.h"
 #include "game_tree.h"
 #include "exploration.h"
 #include "windows_tests.h"
 #include "ui.h"
+#include "test_bench.h"
 
 using namespace std;
 
@@ -564,6 +566,13 @@ public:
 	Txt _message = Txt::count;
 	clock_t _message_until = 0;
 
+	// Tests tab (gui_tests_tab.cpp). TestView: in the order of TestBench::Job
+	enum class TestView { positions, puzzles, review, match };
+	TestBench _tests;
+	TestView _test_view = TestView::positions;
+	bool _test_detail = false; // narrow column: detail of the position instead of the list
+	int _test_first_row = 0;   // scroll of the list of the page
+
 	// Pre-move
 	//int pre_move[4] = { -1, -1, -1, -1 };
 
@@ -751,6 +760,26 @@ public:
 	float main_buttons_width() const;
 	void draw_position_tab(const Rectangle& tile);
 	void draw_settings_tab(const Rectangle& tile);
+
+	void draw_tests_tab(const Rectangle& tile);
+	void draw_test_positions(const Rectangle& tile);
+	void draw_test_list(const Rectangle& r);
+	void draw_test_detail(const Rectangle& r);
+	void draw_test_puzzles(const Rectangle& tile);
+	void draw_test_review(const Rectangle& tile);
+	void draw_test_match(const Rectangle& tile);
+	void draw_tests_title(const Rectangle& tile, Txt title, bool can_copy);
+	void draw_test_figures(float x0, float y, float right, const vector<pair<string, string>>& figures);
+	void draw_verdict(Verdict v, float x, float y_mid);
+	void draw_progress(float x0, float y, float right, float part);
+	void draw_curve(const Rectangle& r, const vector<pair<float, float>>& points, float x_max, optional<float> bound,
+		const vector<int>& marks, const function<string(float)>& x_label);
+	void scroll_rows(const Rectangle& r, int rows, int visible, int& first);
+	void run_tests_action(UiAction action, int arg);
+	void update_tests();
+	void replay_pgn(const string& pgn);
+	// Puts a game on the board, at the position before the move `ply`
+	void load_game(const PgnGame& game, int ply);
 
 	// A click stores an action, the loop of main_gui.h takes it and runs it
 	void ask(UiAction action, int arg = 0);

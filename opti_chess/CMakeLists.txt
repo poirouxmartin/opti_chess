@@ -62,6 +62,13 @@ add_executable(opti_chess
     ui.cpp
     neural_network.cpp
     tests.cpp
+    test_bench.cpp
+    test_jobs.cpp
+    child_process.cpp
+    gui_tests_tab.cpp
+    puzzle.cpp
+    stockfish_adapter.cpp
+    uci.cpp
     useful_functions.cpp
     windows_tests.cpp
     zobrist.cpp
@@ -191,6 +198,10 @@ set(ENGINE_SOURCES
     stockfish_adapter.cpp
     puzzle.cpp
     uci.cpp
+    test_bench.cpp
+    test_jobs.cpp
+    child_process.cpp
+    gui_tests_tab.cpp
 )
 
 add_library(engine_lib STATIC ${ENGINE_SOURCES})
@@ -222,8 +233,10 @@ add_executable(opti_chess_tests
     tests/uci_test.cpp
     tests/gui_panel_test.cpp
     tests/gui_analysis_test.cpp
+    tests/test_bench_test.cpp
 )
 target_link_libraries(opti_chess_tests PRIVATE engine_lib GTest::gtest_main)
+add_dependencies(opti_chess_tests opti_chess) # TestBenchJob runs the real program
 target_compile_features(opti_chess_tests PRIVATE cxx_std_20)
 if(MSVC)
     target_compile_options(opti_chess_tests PRIVATE ${MSVC_OPT_FLAGS})

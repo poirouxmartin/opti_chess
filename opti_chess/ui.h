@@ -35,6 +35,9 @@ namespace ui {
 	// Bar of an evaluation theme that favours Black (White: CHANCE_WHITE)
 	inline constexpr Color THEME_BLACK = { 140, 90, 64, 255 };
 
+	// Test passed, value expected
+	inline constexpr Color GOOD = { 120, 200, 120, 255 };
+
 	// Radii
 	inline constexpr float R_TILE = 12.0f;
 	inline constexpr float R_BUTTON = 10.0f;
@@ -49,10 +52,12 @@ inline constexpr float UI_PAGE_H = 720.0f;
 // Same order as ICONS in scripts/make_ui_icons.py
 enum class Icon {
 	play, stop, prev, next, first, last, flip, add, best, trash, arrow, clock, paste, copy, gear, user, bot, puzzle,
-	camera, globe, board, chart, save, full, branch, bolt, link, count
+	camera, globe, board, chart, save, full, branch, bolt, link,
+	flask, check, cross, list, lens, count
 };
 
-enum class UiTab { play, analysis, position, settings };
+// In the order of F1 to F5
+enum class UiTab { play, analysis, position, settings, tests, count };
 
 enum class UiAction {
 	none,
@@ -60,7 +65,10 @@ enum class UiAction {
 	analyze, stop, play_best, clear, promote, arrows,
 	new_game, puzzle, paste_fen, copy_fen, copy_pgn, save, load, screenshot, chesscom,
 	graph, main_table, forced, boost, follow_board, auto_play, full_screen, // forced: arg = period
-	first, prev, next, last, flip
+	first, prev, next, last, flip,
+	// Tests tab, run by GUI::run_tests_action. arg: index in the list, iterations, or ply of the game
+	tests_open, tests_check, tests_check_all, tests_stop, tests_iterations, tests_add, tests_remove, tests_copy,
+	puzzles_start, puzzle_open, review_paste, review_board, review_open, match_start, match_open
 };
 
 // Scale and offset of the page in a window
@@ -108,6 +116,8 @@ public:
 	bool clicked(const Rectangle& r) const;
 
 	void box(const Rectangle& r, float radius, Color fill, Color border);
+	void line(Vector2 from, Vector2 to, float width, Color c);
+	void ring(float x, float y_mid, float radius, Color c);
 	float text_width(const std::string& s, Size size, bool bold = false) const;
 	std::string ellipsis(const std::string& s, float max_width, Size size, bool bold = false) const;
 	// y_mid: middle of the line

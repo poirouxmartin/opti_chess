@@ -150,8 +150,8 @@ inline int main_ui() {
 		const UiAction ui_action = main_GUI.take_action(ui_arg);
 		const auto ui = [ui_action](const UiAction a) { return ui_action == a; };
 
-		// F1 to F4 - Tabs
-		for (int i = 0; i < 4; i++)
+		// F1 to F5 - Tabs
+		for (int i = 0; i < (int)UiTab::count; i++)
 			if (IsKeyPressed(KEY_F1 + i)) main_GUI._tab = (UiTab)i;
 
 		// Full screen
@@ -277,8 +277,14 @@ inline int main_ui() {
 			main_GUI.update_snapshot(); // variants ride the snapshot now
 		}
 
+		// Tests tab: its buttons, the results of its job. CTRL-T there - Checks all the positions
+		main_GUI.run_tests_action(ui_action, ui_arg);
+		main_GUI.update_tests();
+		const bool in_tests = main_GUI._tab == UiTab::tests;
+		if (in_tests && ctrl_down() && IsKeyPressed(KEY_T)) main_GUI.run_tests_action(UiAction::tests_check_all, 0);
+
 		// CTRL-T - Looks for the chess website board on screen, and starts a game
-		if (ctrl_down() && IsKeyPressed(KEY_T)) {
+		if (!in_tests && ctrl_down() && IsKeyPressed(KEY_T)) {
 			debug_log("[key] CTRL-T pressed, probing %d sites", (int)main_GUI._chess_sites.size());
 			for (auto& site : main_GUI._chess_sites) {
 				bool located_board = locate_chessboard(main_GUI._binding_left, main_GUI._binding_top, main_GUI._binding_right, main_GUI._binding_bottom, site);

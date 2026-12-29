@@ -40,6 +40,11 @@ ICONS = [  # 24x24 viewBox, round caps
     ("branch", '<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-11 6"/>'),
     ("bolt", '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>'),
     ("link", '<path d="M10 14l4-4M8 11l-3 3a4 4 0 0 0 5.5 5.5l3-3M16 13l3-3A4 4 0 0 0 13.5 4.5l-3 3"/>'),
+    ("flask", '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 15h8"/>'),
+    ("check", '<path d="M5 12.5l4.5 4.5L19 7"/>'),
+    ("cross", '<path d="M6 6l12 12M18 6L6 18"/>'),
+    ("list", '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>'),
+    ("lens", '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>'),
 ]
 BROWSERS = (
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",

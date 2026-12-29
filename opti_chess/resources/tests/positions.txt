@@ -1,0 +1,28 @@
+# Positions of the Tests tab, one per line:
+#   section | name in the list | title | FEN | what is expected | Stockfish 17 values (White's view)
+#
+# What is expected: conditions separated by ";", all of them must hold.
+#   best Kh5 Kf3      the move chosen is one of these
+#   value >= 4        final value of the position, in pawns, White's view (>=, <=, >, <)
+#   draw              final value between -0.50 and +0.50
+#   no mate           the side to move is never shown as giving mate during the search, by any move
+#   stockfish         Stockfish gives the move chosen at most 0.50 less than its own best move
+# "undecided: A or B": both are checked and shown, and the position counts neither as good nor as bad.
+# Keep only A, or only B, to decide.
+#
+# Positions added in the program go to data/test_positions.txt, same format.
+
+Fine #70 ladder|S1 Kh5 wins|S1, Kh5 wins|8/8/3p1k2/p2P1p2/P2P1P1K/8/8/8 w - - 20 11|best Kh5; value >= 4|Kh5 #+21, Kh3 0, Kg3 0
+Fine #70 ladder|S2 Kh4 wins|S2, Kh4 wins|8/4k3/3p4/p2P1p2/P2P1P2/6K1/8/8 w - - 18 10|best Kh4; value >= 4|Kh4 #+24, Kf3 0, Kf2 0, Kg2 0, Kh2 0, Kh3 0
+Fine #70 ladder|S3 Black is lost|S3, Black is lost|8/3k4/3p4/p2P1p2/P2P1P2/6K1/8/8 b - - 17 9|value >= 4|Ke7 #+22, Ke8 #+21, Kc8 #+18, Kc7 #+18, Kd8 #+18
+Fine #70 ladder|S4 Kf2, Kf3, Kd3|S4, three winning moves|8/2k5/3p4/p2P1p2/P2P1P2/4K3/8/8 w - - 14 8|best Kf2 Kf3 Kd3; value >= 4|Kf3 #+24, Kf2 #+24, Kd3 #+26, Kd2 0, Ke2 0
+Fine #70 ladder|S5 all but Kc3|S5, all but Kc3 win|8/8/1k1p4/p2P1p2/P2P1P2/3K4/8/8 w - - 12 7|best Ke3 Ke2 Kc4 Kd2 Kc2; value >= 4|Ke3 #+25, Ke2 #+25, Kc4 #+27, Kd2 #+27, Kc2 #+29, Kc3 0
+Fine #70 ladder|S6 Kd3, Kd1|S6, Kd3 or Kd1|8/2k5/3p4/p2P1p2/P2P1P2/8/3K4/8 w - - 10 6|best Kd3 Kd1; value >= 4|Kd3 #+26, Kd1 #+30, Ke3 0, Ke2 0, Kc1 0, Ke1 0
+Fine #70 ladder|S7 only Kb1|S7, start: only Kb1|8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1|best Kb1; value >= 4|Kb1 #+34, Ka2 0, Kb2 0
+
+Old bug list|#12 Draw, h pawn|#12 Draw shown as a win|6k1/8/7P/7K/8/8/8/8 w - - 3 72|draw|Kg5 0, Kg6 0, Kh4 0, Kg4 0, h7+ 0
+Old bug list|#14 Qf7 no win|#14 Qf7 is not a win|8/6pk/7p/8/1bQB3P/p1p3P1/5P1K/1q6 w - - 0 1|best Bxg7; draw|Bxg7 0, h5 -24, Qd5 -44, Qe6 -321, Qf7 -321, Qc7 -324
+Old bug list|#16 Qg6 holds|#16 Bf8 shown at 0 %|8/2Q3pk/7p/8/1b1B3P/p1p3P1/5P1K/1q6 b - - 0 1|best Qg6; value < 0|Qg6 -303, Bf8 -10, Be7 +596, Qg1+ #+11, Qh1+ #+11, Kg6 #+6
+Old bug list|#17 bxa5|#17 bxa5 not considered|r3k1nr/ppp2ppp/1b1p1q2/n3p3/1PB1P1b1/2P2N2/3P1PPP/RNBQ1RK1 w kq - 0 9|best bxa5; value > 0|bxa5 +486, Rxa5 +238, Bxf7+ +71, Be2 +5, Bb5+ -69, Qa4+ -77
+Old bug list|#18 False mate|#18 False mate in 4|2Q5/4b1pk/7p/7P/3B4/p1p3P1/5P1K/1q6 b - - 0 1|undecided: best Qc2 or no mate|Qc2 -352, Qd3 -264, Qe4 -37, Qa2 -21, Qb5 -3, a2 0
+Old bug list|#19 Bb7|#19 Ba6, mate or not|r1b3k1/p4ppp/5n2/1Rp4q/4B3/2P5/P1PQ2PP/4R1K1 b - - 3 21|best Bb7; value > 0|Bb7 +609, Bd7 +673, g6 +697, Ba6 +709, Bg4 +711, Be6 +714
