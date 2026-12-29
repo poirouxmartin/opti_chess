@@ -1,5 +1,5 @@
 #pragma once
-// Verdict of Fine #70 for every placement of the kings, by Stockfish 17 (depth 38, one warm table):
+// Verdict of Fine #70 for every placement of the kings, by the reference Stockfish (19, checked on 2026-12-29):
 // white king on ranks 1 to 4 or on g5, h5, black king on ranks 6 to 8. W White wins, D draw, L Black
 // wins, . unknown or illegal. One string per side to move, black king from a6, b6 to h8.
 #include <cctype>
