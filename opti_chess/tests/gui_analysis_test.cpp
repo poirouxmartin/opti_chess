@@ -61,10 +61,9 @@ static Move move_of(GUI& gui, const string& uci) {
 // Fine #70, one analysis left running. The values shown between two exact refreshes of the graph drifted:
 // Kb1, the only winning move, fell to 0 while the draws Ka2 and Kb2 rose to +974, again and again,
 // whatever the time spent. From 10000 iterations (the bound of Endgame.Fine70ExactDagSolvesLadder) on,
-// every value the GUI shows must be the right one. The last
-// iteration is past the 210000 nodes of the report.
+// every value the GUI shows must be the right one, past the 210000 nodes of the report.
 TEST(GuiAnalysis, Fine70ValuesStayRightWhateverTheTime) {
-	with_gui(FINE70, 60000, [](GUI& gui) {
+	with_gui(FINE70, 250000, [](GUI& gui) {
 		int wrong = 0, shown = 0, lowest_win = INT_MAX, highest_draw = INT_MIN;
 		analyse(gui, 230000, [&](const int done) {
 			if (done < 10000) return;
@@ -88,15 +87,18 @@ TEST(GuiAnalysis, Fine70ValuesStayRightWhateverTheTime) {
 }
 
 // Then the analysis is stopped and moves are played: White any move shown as winning, Black any move,
-// with or without more analysis in between. No move shown as winning may be a draw, and no reply may
-// be shown as holding (0) when the position is lost: a winning move back to a position already played
-// was, for the search counted it as a repetition.
+// with or without more analysis in between. No move shown as winning may be a draw, and no reply of
+// Black may be shown as holding (0) when the position is lost.
 TEST(GuiAnalysis, Fine70MovesShownAsWinningKeepTheWin) {
 	int checked = 0, unknown = 0, false_wins = 0, false_draws = 0, stopped = 0, plies = 0;
-	for (int seed = 0; seed < 6; seed++) {
+	for (int seed = 0; seed < 8; seed++) {
 		with_gui(FINE70, 60000, [&](GUI& gui) {
 			std::mt19937 rng(seed);
+			// Returns the number of lost positions shown as a draw; they count when `iterations` was enough
 			auto check = [&](const int iterations) {
+				int draws_shown = 0;
+				// Played twice, a position is a true draw the next time: the table no longer tells who wins
+				for (auto const& [key, count] : gui._board->_positions_history) if (count >= 2) return 0;
 				for (auto const& [m, link] : gui._root_exploration_node->_children) {
 					if (link._node == nullptr) continue;
 					Board b = *gui._board;
@@ -106,12 +108,16 @@ TEST(GuiAnalysis, Fine70MovesShownAsWinningKeepTheWin) {
 					if (verdict == -2) { unknown++; continue; }
 					checked++;
 					const bool false_win = verdict <= 0 && value >= 200;
-					const bool false_draw = verdict == 1 && abs(value) < 50 && iterations >= 2000;
+					// Black's moves only: among White's, the search does not spend time on every other way to win
+					const bool shown_holding = !gui._board->_player && verdict == 1 && abs(value) < 50;
+					draws_shown += shown_holding;
+					const bool false_draw = shown_holding && iterations >= 10000;
 					false_wins += false_win;
 					false_draws += false_draw;
 					if ((false_win || false_draw) && false_wins + false_draws <= 5)
 						cout << "  seed " << seed << (false_win ? " false win " : " false draw ") << value << " after " << iterations << ": " << b.to_fen() << endl;
 				}
+				return draws_shown;
 			};
 			const int first = 10000 + (int)(rng() % 20) * 100;
 			analyse(gui, first, [](int) {});
@@ -128,7 +134,11 @@ TEST(GuiAnalysis, Fine70MovesShownAsWinningKeepTheWin) {
 				if (gui._board->_got_moves <= 0) break;
 				check(0);
 				const int n = more[rng() % 6];
-				if (n > 0) { analyse(gui, n, [](int) {}); check(n); }
+				if (n > 0) {
+					analyse(gui, n, [](int) {});
+					// Not found yet: 10000 iterations must find it, the bound of the analysis above
+					if (check(n) > 0) { analyse(gui, 10000, [](int) {}); check(10000); }
+				}
 			}
 		});
 	}
@@ -138,6 +148,34 @@ TEST(GuiAnalysis, Fine70MovesShownAsWinningKeepTheWin) {
 	EXPECT_EQ(false_wins, 0);
 	EXPECT_EQ(false_draws, 0);
 	EXPECT_EQ(stopped, 0);
+}
+
+// After 1...Kf6 2.Kg3 Ke7 only 3.Kh4 wins, back to a position already played once: not a draw, the rule
+// asks for three. The analysis showed 0, as if Ke7 held. A bot in a game keeps the search rule (second
+// occurrence), it plays better with it.
+TEST(GuiAnalysis, AMoveBackToAPlayedPositionStillWins) {
+	with_gui("8/4k3/3p4/p2P1p2/P2P1P1K/8/8/8 b - - 0 10", 60000, [](GUI& gui) {
+		const auto play = [&](std::initializer_list<const char*> moves) {
+			for (const char* uci : moves) {
+				analyse(gui, 300, [](int) {});
+				const Move move = move_of(gui, uci);
+				ASSERT_FALSE(move.is_null_move()) << uci;
+				ASSERT_TRUE(gui.play_move_keep(move)) << uci;
+			}
+		};
+		const auto value = [&] {
+			analyse(gui, 6000, [](int) {});
+			return gui._root_exploration_node->_deep_evaluation._value;
+		};
+		play({ "e7f6", "h4g3", "f6e7" });
+		EXPECT_GE(value(), 400) << "second occurrence";
+		EXPECT_EQ(move_to_uci(*gui._board, gui._root_exploration_node->get_most_explored_child_move()), "g3h4");
+		gui._white_player = gui._grogros_zero_name;
+		EXPECT_NEAR(value(), 0, 50) << "in a game of the bot";
+		gui._white_player = "White";
+		play({ "g3h4", "e7f6", "h4g3", "f6e7" });
+		EXPECT_NEAR(value(), 0, 50) << "third occurrence: a true draw";
+	});
 }
 
 // A shared node carries the counters of the line that created it. The board of the game took them: the

@@ -5,8 +5,8 @@
 //  - Node::quiescence: negamax with stand-pat and alpha-beta bounds, probes/stores the TT (zobrist.h).
 //    Its alpha/beta and return value are side-to-move; Evaluation::_value is white-positive.
 //  - Repetitions are path-local: a PositionHistory is pushed/popped along the descent and passed
-//    down; a repeated position scores as a draw for that path only. BackupResult.dep tracks which
-//    shared values depend on the path.
+//    down; a repeated position scores as a draw for that path only. That value goes up in a
+//    BackupResult and is never stored in a shared node.
 //  - DAG mode (g_tt_node_dag): nodes shared through node_map; refresh_graph_values periodically
 //    re-solves the reachable graph with solve_graph_game (graph_game.h), infinite play = draw.
 //  - Search feature globals (g_search_*, g_selective_deepening, g_forced_every, ...) are initialised
@@ -108,6 +108,7 @@ int g_check_extension = (getenv("OPTI_CHECK_EXT") != nullptr) ? atoi(getenv("OPT
 int g_forced_every = (getenv("OPTI_FORCED_EVERY") != nullptr) ? atoi(getenv("OPTI_FORCED_EVERY")) : (1 << 30);
 std::atomic<long long> g_forced_fired{0};
 bool g_shared_tree = false;
+bool g_game_threefold = false;
 
 // Quiescence exit-path census (Phase 7a): where do the 8.8x nodes go?
 // Plain statics (single-threaded search). Dumped via dump_qstats().
@@ -310,7 +311,7 @@ void unrecord_position_in_history(PositionHistory& path_history, uint64_t key) {
 
 // #11 repetition: keys of the current search path, root first (PathScope
 // pushes/pops them, the root grogros_zero frame sets the base). Gives the
-// search ply of a repeated position (see BackupResult).
+// search ply of a repeated position (see path_first_ply).
 // Arena pruning (prune_full_arenas): nodes freed so far, retry gate per root
 thread_local long long g_pruned_nodes = 0;
 thread_local const Node* t_prune_root = nullptr;
@@ -370,11 +371,6 @@ int path_first_ply(uint64_t key) {
 	return -1;
 }
 
-// Ply of the node whose grogros_zero frame is running (its key is on top)
-inline int path_current_ply() {
-	return (int)g_path_keys.size() - 1 - g_path_base;
-}
-
 // Evaluation of a draw (same fields as the draw branch of Board::evaluate)
 const Evaluation& repetition_draw_eval() {
 	static const Evaluation draw_eval = [] {
@@ -393,26 +389,22 @@ const Evaluation& repetition_draw_eval() {
 
 // Value of child c for the current path, nullptr = its stored value: the draw
 // when it repeats a path position, its cached path value when the position
-// was computed on this exact set of path positions. *dep_key: the repeated
-// position the value depends on.
-// min_ply: only substitute when that position is at this ply or deeper.
-inline const Evaluation* path_child_eval(const PositionHistory* path, Node* c, uint64_t* dep_key = nullptr, int min_ply = INT_MIN) {
+// was computed on this exact set of path positions.
+inline const Evaluation* path_child_eval(const PositionHistory* path, Node* c) {
 	if (path == nullptr)
 		return nullptr;
-	const Evaluation* e = nullptr;
-	uint64_t key = 0;
-	if (position_is_draw_by_repetition(*path, *c->_board)) {
-		key = c->_board->_zobrist_key;
-		e = &repetition_draw_eval();
-	}
-	else if (c->_has_path_value && c->_path_sig == (g_path_hash ^ c->_board->_zobrist_key)) {
-		key = c->_path_dep_key;
-		e = &c->_path_value;
-	}
-	if (e == nullptr || (min_ply != INT_MIN && path_first_ply(key) < min_ply))
-		return nullptr;
-	if (dep_key != nullptr) *dep_key = key;
-	return e;
+	if (position_is_draw_by_repetition(*path, *c->_board))
+		return &repetition_draw_eval();
+	if (c->_has_path_value && c->_path_sig == (g_path_hash ^ c->_board->_zobrist_key))
+		return &c->_path_value;
+	return nullptr;
+}
+
+// Same for the value a shared node stores: only a position of the game played before
+// the search is a draw, on every path (refresh_graph_values does the same)
+inline const Evaluation* stored_child_eval(const PositionHistory* path, Node* c) {
+	return path != nullptr && position_is_draw_by_repetition(*path, *c->_board) && path_first_ply(c->_board->_zobrist_key) < 0
+		? &repetition_draw_eval() : nullptr;
 }
 
 void mark_position_as_draw(Board& board) {
@@ -858,7 +850,13 @@ void Node::grogros_zero(BoardBuffer* board_buffer, Evaluator* eval, const double
 	// its _positions_history IS the game history; buffer boards carry none
 	// (copy drops it), keeping today's behavior there. Without this,
 	// repetitions spanning game + search are invisible in the tree.
-	if (path_history == nullptr) local_path_history = _board->_positions_history;
+	if (path_history == nullptr) {
+		local_path_history = _board->_positions_history;
+		// Seen once in the game: not a draw yet, only its third occurrence is
+		if (g_game_threefold)
+			for (auto it = local_path_history.begin(); it != local_path_history.end();)
+				it = it->second < 2 ? local_path_history.erase(it) : std::next(it);
+	}
 	ensure_position_in_history(*base_path_history, *_board);
 	// Twofold in search, root included: a repeat (even of the root position)
 	// scores draw instantly, freeing NPS from drawish lines and redirecting
@@ -890,7 +888,6 @@ void Node::grogros_zero(BoardBuffer* board_buffer, Evaluator* eval, const double
 	// Value for the path when nothing below updates it (early returns)
 	if (out != nullptr) {
 		out->value = _deep_evaluation;
-		out->dep = INT_MAX;
 		out->set = true;
 	}
 
@@ -1689,8 +1686,6 @@ void Node::explore_random_child(BoardBuffer* board_buffer, Evaluator* eval, doub
 	if (g_tt_node_dag && position_is_draw_by_repetition(branch_history, *child->_board)) {
 		g_dag_recheck_hits++;
 		child_res.value = repetition_draw_eval();
-		child_res.dep = path_first_ply(child->_board->_zobrist_key);
-		child_res.dep_key = child->_board->_zobrist_key;
 		child_res.set = true;
 	}
 	else {
@@ -1778,12 +1773,12 @@ void Node::solver_update() {
 // Backs up the node value from its children (see BackupResult). path == nullptr:
 // tree behaviour (stored child values only). Under the DAG two values are
 // computed: the value for THIS path (children repeating a path position count
-// as draws, `over` replaces the descended child) goes up through `out`; the
-// node stores it only when it does not depend on a position above the node,
-// otherwise it stores the value computed without those path-local draws.
+// as draws, `over` replaces the descended child) goes up through `out`; the node
+// stores the value given by the stored values of its children. Storing anything
+// that depends on the path made the shared values drift between two refreshes: a
+// won node reached through its own winning continuation was stored as a draw, a
+// position held by repetition as won (docs/FINE70-CLOCK-2912.md).
 Move Node::backup_value(double alpha, double beta, bool consider_standpat, const PositionHistory* path, const Move& over_move, const BackupResult* over, BackupResult* out) {
-	const int ply = path != nullptr ? path_current_ply() : 0;
-
 	if (g_mcts_solver && _proven == 0)
 		solver_update();
 
@@ -1792,22 +1787,25 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 	if (_board->_player_in_check)
 		consider_standpat = false;
 
-	// Best child for the path (local) or keeping only the substitutions that
-	// depend on this node or below (intrinsic: what the node may store)
+	// Evaluation of a child replacing its stored one, nullptr when there is none
+	auto substitute = [&](const Move& m, Node* c, bool local) -> const Evaluation* {
+		if (!local) return stored_child_eval(path, c);
+		return over != nullptr && m == over_move ? &over->value : path_child_eval(path, c);
+	};
+
+	// Best child, for the path (local) or for the value to store
+	bool path_matters = false; // a child has another value on this path than the stored one
 	auto pick = [&](bool local) -> Move {
-		const int min_ply = local ? INT_MIN : ply;
-		const Evaluation* ov = (over != nullptr && (local || over->dep >= ply)) ? &over->value : nullptr;
-		if (!g_search_value_propagation)
-			return get_best_score_move(alpha, beta, consider_standpat, -100, path, over_move, ov, min_ply);
 		const int color = _board->get_color();
 		long long best_value = LLONG_MIN;
 		Move best;
 		NodeLock vlock(this);
 		for (auto const& [m, link] : _children) {
 			if (link._node == nullptr) continue;
-			if (!local && path != nullptr && position_is_draw_by_repetition(*path, *link._node->_board)) continue; // cycle edge
-			const Evaluation* e = (ov != nullptr && m == over_move) ? ov : path_child_eval(path, link._node, nullptr, min_ply);
-			long long v = (long long)(e != nullptr ? e->_value : link._node->_deep_evaluation._value) * color;
+			const int stored = link._node->_deep_evaluation._value;
+			const Evaluation* e = substitute(m, link._node, local);
+			if (e != nullptr && e->_value != stored) path_matters = true;
+			const long long v = (long long)(e != nullptr ? e->_value : stored) * color;
 			if (v > best_value) {
 				best_value = v;
 				best = m;
@@ -1818,74 +1816,41 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 			return Move();
 		return best;
 	};
-
-	// Value of child m (same substitutions as pick), with the position it depends on
-	auto value_of = [&](const Move& m, bool local, int* dep, uint64_t* dep_key) -> Evaluation {
-		*dep = INT_MAX;
-		*dep_key = 0;
-		Node* c = nullptr;
-		{
-			NodeLock lk(this);
-			const auto it = _children.find(m);
-			if (it != _children.end()) c = it->second._node;
-		}
-		if (over != nullptr && m == over_move && (local || over->dep >= ply)) {
-			*dep = over->dep;
-			*dep_key = over->dep_key;
-			return over->value;
-		}
-		if (const Evaluation* e = path_child_eval(path, c, dep_key, local ? INT_MIN : ply)) {
-			*dep = path_first_ply(*dep_key);
-			return *e;
-		}
-		return c->_deep_evaluation;
+	auto best_child = [&](bool local) -> Move {
+		if (g_search_value_propagation) return pick(local);
+		path_matters = path != nullptr;
+		return get_best_score_move(alpha, beta, consider_standpat, -100, path, over_move, local && over != nullptr ? &over->value : nullptr, !local);
+	};
+	auto value_of = [&](const Move& m, bool local) -> Evaluation {
+		NodeLock lk(this);
+		Node* const c = _children.find(m)->second._node;
+		const Evaluation* e = substitute(m, c, local);
+		return e != nullptr ? *e : c->_deep_evaluation;
 	};
 
-	const Move local_move = pick(true);
-	if (local_move.is_null_move()) {
-		// Stand pat (or NaN scores): the node keeps its own value
-		if (g_standpat_mode == 1 && _static_evaluation._evaluated)
-			_deep_evaluation = _static_evaluation;
-		_has_path_value = false;
-		if (out != nullptr) { out->value = _deep_evaluation; out->dep = INT_MAX; out->set = true; }
-		return local_move;
-	}
+	const Move local_move = best_child(true);
+	// Stand pat (or NaN scores): the node keeps its own value
+	if (local_move.is_null_move() && g_standpat_mode == 1 && _static_evaluation._evaluated)
+		_deep_evaluation = _static_evaluation;
+	const Evaluation local_value = local_move.is_null_move() ? _deep_evaluation : value_of(local_move, true);
+	const Move stored_move = path_matters ? best_child(false) : local_move;
+	if (!stored_move.is_null_move())
+		_deep_evaluation = value_of(stored_move, false);
 
-	int local_dep = INT_MAX;
-	uint64_t local_key = 0;
-	const Evaluation local_value = value_of(local_move, true, &local_dep, &local_key);
-	bool path_dependent = local_dep < ply;
-	Evaluation stored_value = local_value;
-	if (path_dependent) {
-		const Move intrinsic_move = pick(false);
-		int unused_dep = INT_MAX;
-		uint64_t unused_key = 0;
-		stored_value = intrinsic_move.is_null_move() ? _deep_evaluation : value_of(intrinsic_move, false, &unused_dep, &unused_key);
-		if (stored_value._value == local_value._value)
-			path_dependent = false;
-	}
-
-	// Tree mode and the search root own their path: store the path value.
-	// Otherwise store the intrinsic value and cache the path value with the
-	// position it depends on (reused by any path containing it).
-	const bool store_local = path == nullptr || !g_tt_node_dag || ply == 0;
-	_deep_evaluation = store_local ? local_value : stored_value;
-	_has_path_value = path_dependent && !store_local;
+	// The value for the path is kept with the path it belongs to
+	_has_path_value = local_value._value != _deep_evaluation._value;
 	if (_has_path_value) {
 		_path_value = local_value;
-		_path_dep_key = local_key;
 		_path_sig = g_path_hash;
 	}
 	if (out != nullptr) {
 		out->value = local_value;
-		out->dep = path_dependent ? local_dep : INT_MAX;
-		out->dep_key = path_dependent ? local_key : 0;
 		out->set = true;
 	}
 
 	// #11 Plan A - write-back of the refined value (never a path-local draw).
 	// side-to-move like the quiescence stores, otherwise the sign is flipped for Black.
-	if (g_tt_main_search && !_is_terminal && !_q_path_tainted && _deep_evaluation._evaluated && !(store_local && path_dependent)) {
+	if (g_tt_main_search && !stored_move.is_null_move() && !_is_terminal && !_q_path_tainted && _deep_evaluation._evaluated) {
 		transposition_table.store(_board->_zobrist_key,
 			tt_normalize_mate(_deep_evaluation._value * _board->get_color(), _board->_moves_count), // #3
 			tt_writeback_depth(_nodes), TT_EXACT, _deep_evaluation.uncertainty_byte());
@@ -3871,7 +3836,7 @@ double Node::get_node_score(const double alpha, const double beta, const int max
 }
 
 // Returns the move with the best score
-Move Node::get_best_score_move(const double alpha, const double beta, const bool consider_standpat, const int qdepth, const PositionHistory* path, const Move& over_move, const Evaluation* over_eval, int min_dep_ply) {
+Move Node::get_best_score_move(const double alpha, const double beta, const bool consider_standpat, const int qdepth, const PositionHistory* path, const Move& over_move, const Evaluation* over_eval, bool stored) {
 
 	NodeLock lk(this);
 
@@ -3888,18 +3853,12 @@ Move Node::get_best_score_move(const double alpha, const double beta, const bool
 	// children repeating a position of the path
 	auto substitute = [&](const Move& m, Node* child) -> const Evaluation* {
 		if (over_eval != nullptr && m == over_move) return over_eval;
-		return path_child_eval(path, child, nullptr, min_dep_ply);
-	};
-	// Intrinsic value (min_dep_ply set): a child repeating a position above
-	// this node closes a cycle; its stored value is circular, leave it out
-	auto cycle_edge = [&](Node* child) -> bool {
-		return min_dep_ply != INT_MIN && path != nullptr && position_is_draw_by_repetition(*path, *child->_board);
+		return stored ? stored_child_eval(path, child) : path_child_eval(path, child);
 	};
 
 	for (auto const& [m, child_link] : _children) {
 		Node* child = child_link._node;
 		if (child == nullptr) continue; // shared-tree claim placeholder
-		if (cycle_edge(child)) continue;
 		const Evaluation* sub = substitute(m, child);
 		const Evaluation& e = sub != nullptr ? *sub : child->_deep_evaluation;
 		if (e._value * color > max_eval) {
@@ -3940,7 +3899,6 @@ Move Node::get_best_score_move(const double alpha, const double beta, const bool
 		if (qdepth != -100 && child->_quiescence_depth != qdepth) {
 			continue;
 		}
-		if (cycle_edge(child)) continue;
 		Evaluation sub_eval;
 		const Evaluation* sub = substitute(move, child);
 		if (sub != nullptr) sub_eval = *sub;

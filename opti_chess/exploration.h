@@ -9,7 +9,7 @@
 //  - Nodes come from the thread_local monte_node_buffer (NodeBuffer), Boards from monte_board_buffer
 //    (buffer.h). When a pool is full the search refines the existing tree (prune_full_arenas).
 //  - Repetition state is path-local: a PositionHistory is threaded through the descent (stack),
-//    never stored on a Node; BackupResult carries the path dependency (dep) up the recursion.
+//    never stored on a Node; BackupResult carries the value for the path up the recursion.
 //  - Values: Evaluation is white-positive, quiescence/alpha-beta/TT are side-to-move.
 //  - Globals g_* below are the A/B switches (g_tt_main_search, g_tt_node_dag, g_shared_tree,
 //    g_mcts_solver, g_forced_every...). Most are set from OPTI_* environment variables in
@@ -77,6 +77,9 @@ extern std::atomic<long long> g_forced_fired;
 // refine ONE tree (main thread's arenas): node locks guard _children,
 // atomics carry the counters, TT is sharded-shared. Default OFF.
 extern bool g_shared_tree;
+// A position already played scores as a draw at its real third occurrence only. Off in games (second
+// occurrence, stronger: docs/FINE70-CLOCK-2912.md), on while the GUI analyses without a bot playing.
+extern bool g_game_threefold;
 
 // Quiescence exit census dump (OPTI_QSTATS to print).
 void dump_qstats();
@@ -152,16 +155,13 @@ struct DagExcl {
 
 // #11 repetition under the DAG (graph history interaction). A repetition is
 // path-local: a child whose position is already on the current search path
-// is scored as a draw FOR THIS PATH, in selection and in both backups. Shared
-// nodes only store what does not depend on the path above them: a value is
-// stored when every repetition it used repeats the node itself or a position
-// below it. The path-local value goes up the recursion in a BackupResult.
-// dep = shallowest search ply (0 = root, -1 = game history before the root)
-// of a repeated position the value depends on; INT_MAX = path-independent.
+// is scored as a draw FOR THIS PATH, in selection and in the value that goes up
+// the recursion in a BackupResult. A shared node stores the best STORED value of
+// its children instead, whatever the path: the exact values written by
+// refresh_graph_values satisfy that rule at every node, so a descent that learns
+// nothing new changes nothing (see backup_value).
 struct BackupResult {
 	Evaluation value;
-	int dep = INT_MAX;
-	uint64_t dep_key = 0; // key of the repeated position at ply dep
 	bool set = false;
 };
 
@@ -303,8 +303,8 @@ public:
 	// The evaluation value is the stand pat
 	bool _is_stand_pat_eval = true;
 
-	// #11 repetition: last value of this node that depended on a position above
-	// it (a repetition of _path_dep_key scored as a draw), computed with the set
+	// #11 repetition: last value of this node that differed from the stored one
+	// because of the path (a repetition scored as a draw), computed with the set
 	// of path positions hashed in _path_sig. Reused only for that same set
 	// (see path_child_eval / BackupResult).
 	bool _has_path_value = false;
@@ -313,7 +313,6 @@ public:
 	// the main-search TT. Ancestors are not tainted (that killed the DAG sharing
 	// Fine #70 needs). Sticky until the node is recycled.
 	bool _q_path_tainted = false;
-	uint64_t _path_dep_key = 0;
 	uint64_t _path_sig = 0;
 	Evaluation _path_value;
 
@@ -439,7 +438,7 @@ public:
 
 	// Returns the move with the best score
 	// (path / over_move+over_eval: same per-path substitutions as backup_value)
-	Move get_best_score_move(const double alpha, const double beta, const bool consider_standpat = false, const int qdepth = -100, const PositionHistory* path = nullptr, const Move& over_move = Move(), const Evaluation* over_eval = nullptr, int min_dep_ply = INT_MIN);
+	Move get_best_score_move(const double alpha, const double beta, const bool consider_standpat = false, const int qdepth = -100, const PositionHistory* path = nullptr, const Move& over_move = Move(), const Evaluation* over_eval = nullptr, bool stored = false);
 
 	// Minimal quiescence (without storing the nodes)
 	int minimal_quiescence(Evaluator* eval, int depth, double search_alpha, double search_beta, int alpha = -INT_MAX, int beta = INT_MAX, Network* network = nullptr);

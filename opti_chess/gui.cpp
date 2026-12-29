@@ -1525,8 +1525,12 @@ void GUI::search_batch(int iterations, long long& since_refresh) {
 	since_refresh += iterations;
 	const bool refresh_due = since_refresh >= dag_refresh_period(g_dag_last_reach);
 	g_dag_skip_final_refresh = !refresh_due;
+	// Analysis with nobody but the user playing: the real rule. With the rule of the games, a winning
+	// move leading back to a position already played was shown as a draw.
+	g_game_threefold = !is_zero(true) && !is_zero(false);
 	_root_exploration_node->grogros_zero(&monte_board_buffer, _grogros_eval, _alpha, _beta, _gamma, iterations, _quiescence_depth);
 	g_dag_skip_final_refresh = false;
+	g_game_threefold = false;
 	if (refresh_due) since_refresh = 0;
 }
 
