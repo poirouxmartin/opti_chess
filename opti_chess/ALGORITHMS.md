@@ -187,6 +187,8 @@ Multiplied by `exploration_score = (parent_iter / child_iter)^gamma` (UCT-like).
 
 **Top-5 bonus** (`exploration.cpp:1088-1119`): the five best moves are boosted by `{25, 8, 4, 3, 2}`.
 
+**Value child** (2026-12-29): while the child giving its value to the node has less than half of the visits (`VALUE_CHILD_SHARE`), it is returned at once. Not when two children tie for the value, nor when it repeats the line. See `docs/FINE70-CLOCK-2912.md`, section 4.
+
 ### 5.5 ⚠️ The principal variation comes from a recursive `get_best_score_move`
 
 `get_exploration_variants` (`exploration.cpp:560+`) calls `get_best_score_move(alpha, beta, true)` at every level to rebuild the PV. **Not** `get_most_explored_child_move`, which is what picks the move actually played.
@@ -345,7 +347,7 @@ The refresh also recomputes `_wdl` and `_avg_score` from the new value (mate val
 
 **Clock in the key.** `dag_key()` mixes the halfmove clock into the key when `_half_moves_count >= 70` (`DAG_CLOCK_SPLIT`), so positions near the 50-move rule are not shared across clocks. Below 70, a shared node keeps the clock of the path that created it. Residual: a quiet subtree deeper than about 30 plies could see the wrong 50-move draw.
 
-**Limits.** Mate distance is not re-encoded: values move up unchanged, as in the normal backup. Values can drift between refreshes. The `OPTI_SEARCH_MINIMAX` checker skips back edges and is not exact on a cyclic graph (Fine #70 a1b1: 126, exact about 1200). Tests: `GraphGame.*`. Results: `docs/BENCHMARKS.md`, section "Exact DAG values".
+**Limits.** Mate distance is not re-encoded: values move up unchanged, as in the normal backup. Between two refreshes a node stores the best *stored* value of its children, never a value of the current line (2026-12-29, `docs/FINE70-CLOCK-2912.md`). The `OPTI_SEARCH_MINIMAX` checker skips back edges and is not exact on a cyclic graph (Fine #70 a1b1: 126, exact about 1200). Tests: `GraphGame.*`. Results: `docs/BENCHMARKS.md`, section "Exact DAG values".
 
 ---
 

@@ -475,3 +475,17 @@ The exact graph-game refresh (cycles and game-history repetitions scored as draw
 | Selfplay ms/move | dag 249.4 vs tree 239.3 (+4%) |
 
 Open: the 4/4 discordant solved flags despite identical moves are unexplained (likely tie/scoring detail in the CSV). The 50-move clock enters the DAG key only from half-move 70 (DAG_CLOCK_SPLIT); below that a shared node keeps its creator's clock.
+
+## 2026-12-29 - stored values and value child (branch dev/poiroux/fine70-clock-2912)
+
+`8e44cd9` against `6ee00a3`, details in `docs/FINE70-CLOCK-2912.md`.
+
+| | `8e44cd9` | `6ee00a3` |
+|---|---|---|
+| bench 2000, nodes/s, 3 interleaved runs | 105 841 / 105 914 / 108 262 | 107 155 / 111 209 / 113 417 |
+| bench signature | `0da4a4c1e726c960` | `c53996ef3abf4937` |
+| iterations in 0.1 s, mean of 5000 puzzles | 774 | 790 |
+| perft-suite | | 7/7 |
+| Fine #70, values wrong past 10 000 iterations | 129 of 3003 | 0 of 6603 |
+
+The limit "between refreshes values can drift" of the section on exact DAG values no longer holds for Fine #70.

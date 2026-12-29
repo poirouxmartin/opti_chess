@@ -68,6 +68,27 @@
 
 Neither is DAG defect 13 (`ebe43ff`, `docs/DAG-ANALYSIS-2212.md`: a visit not counted on the edge). Cross check: with the fixes of #17 and #18 the test of defect 13 stays red; with the fix of defect 13 alone it is green and the three tests above stay red.
 
+### #19 — Shared nodes store values that belong to one line only (Fine #70 never settles)
+- **Status**: ✅ fixed on `dev/poiroux/fine70-clock-2912` (`ab30786`), tests red in `3ff5ac5`.
+- **Files**: `exploration_diag.cpp` (`Node::backup_value`, `stored_child_eval`), `exploration.h` (`BackupResult`), `gui.cpp`.
+- **Symptom**: Kb1 goes back and forth between winning and 0 past 210 000 nodes; after a stop, a move shown as winning is a draw, or a reply of Black seems to hold.
+- **Cause**: between two exact refreshes a shared node kept a value computed with the repetitions of the line being searched. In analysis, a position played once also counted as a draw.
+- **Fix**: a shared node stores the best stored value of its children; the value for the line goes up apart. In analysis without a bot, a played position is a draw at its third occurrence.
+- **Tests**: `GuiAnalysis.Fine70ValuesStayRightWhateverTheTime`, `Fine70MovesShownAsWinningKeepTheWin`, `AMoveBackToAPlayedPositionStillWins`. Figures: `docs/FINE70-CLOCK-2912.md`, section 1.
+
+### #20 — The bot stops when its opponent's clock is at zero
+- **Status**: ✅ fixed on `dev/poiroux/fine70-clock-2912` (`cfc3d4b`), tests red in `3ff5ac5`.
+- **File**: `gui.cpp` (`GUI::check_flag`, `GUI::play_move_keep`).
+- **Cause**: any flag stopped the clock of a local game, and a bot plays only while the clock runs. The board taken from the graph also kept the move number and the 50-move clock of another line.
+- **Fix**: only the bot's own flag ends the game; the counters of the game are kept.
+- **Tests**: `GuiAnalysis.BotPlaysOnWhenItsOpponentsClockIsAtZero`, `PlayedMovesKeepTheCountersOfTheGame`.
+
+### #21 — A value rests on a reply hardly searched
+- **Status**: ✅ improved on `dev/poiroux/fine70-clock-2912`. ⬜ open: a reply that looks bad at first stays starved (23.Rd6 of the 2025 game is still played).
+- **File**: `exploration_diag.cpp` (`Node::pick_random_child`, `VALUE_CHILD_SHARE`).
+- **Fix**: the child giving its value to a node is the next one searched while it has less than half of the visits.
+- **Test**: `GuiAnalysis.TheReplyGivingTheValueIsCheckedFirst`. Figures: `docs/FINE70-CLOCK-2912.md`, sections 4 and 5.
+
 ---
 
 ## ⬜ Open — by severity

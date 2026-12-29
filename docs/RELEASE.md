@@ -30,6 +30,8 @@ estimated Elo, compared with the previous version.** A version without these fig
 - 200 games give about ±45 Elo: a difference of 10 Elo between two versions cannot be seen. A few
   thousand games would be needed.
 - The gap in direct matches is usually larger than the gap against another engine.
+- At a fixed number of iterations the same opening gives the same game: only 50 games differ with the 25 openings. Give
+  one start position per pair of games (`--fens`).
 
 ## Versions
 
@@ -38,17 +40,25 @@ estimated Elo, compared with the previous version.** A version without these fig
 | `858f03c` (main, 2026-12-25) | 4093/5000, 81.9 % | 4087/5000, 81.7 % | 66.0 %, +115 [+71, +163] (measured on 2026-12-25) | about 1915 [1871, 1963] |
 | `03fc973` (test, 2026-12-26) | 4088/5000, 81.8 % | 4081/5000, 81.6 % | 68.8 %, +137 [+91, +188] | about 1937 [1891, 1988] |
 | `dev/poiroux/version-2712` (2026-12-27) | 4073/5000, 81.5 % | 4087/5000, 81.7 % | 68.2 %, +133 [+87, +183] | about 1933 [1887, 1983] |
+| `dev/poiroux/fine70-clock-2912` (`6ee00a3`, 2026-12-29) | 4104/5000, 82.1 % | 4091/5000, 81.8 % | 76.2 %, +203 [+155, +258] | about 2003 [1955, 2058] |
 
 Changes against the previous version:
 
 - `03fc973`: 500 iterations, 5 puzzles lost and 0 won (chi2 3.20); 0.1 s, 38 lost and 32 won (chi2 0.36).
 - `version-2712`: 500 iterations, 77 lost and 62 won (chi2 1.41); 0.1 s, 74 lost and 80 won (chi2 0.16). Direct
   match of 600 games at 1500 iterations per move: 54.6 %, +32 Elo [+8, +56].
+- `fine70-clock-2912`, against its base `8e44cd9`: 500 iterations, 52 lost and 83 won (chi2 6.67); 0.1 s, 63 lost and 80
+  won (chi2 1.79). `8e44cd9` played its 200 games at the same time: 69.2 %, +141 [+96, +191]. Direct match, 294 games from 147
+  different positions: +83 Elo [+47, +121] at 1500 iterations per move, +69 [+34, +107] at 5+0.05.
 
-Measured: the puzzles and the scores of the matches. Estimated: the Elo column. Not proven: any order between these three
-versions against Stockfish (the intervals overlap widely), and the level against humans.
+Measured: the puzzles and the scores of the matches. Estimated: the Elo column. Not proven: any order between these
+versions against Stockfish (the intervals overlap), and the level against humans.
 
 Conditions of 2026-12-27: PC with 24 threads, Windows 11, one search thread per engine. Puzzles in 4 parts at the same
 time, quiet machine. Matches against Stockfish 17.1, 10+0.1, 25 openings with both colours, 4 rounds, 6 games
 at the same time, other programs using part of the processor. The commits after the evaluation change only
 touch the interface, so the engine of `version-2712` is the one measured.
+
+Conditions of 2026-12-29: same PC. For the puzzles at 0.1 s and for the matches against Stockfish 17 (10+0.1, 4 games at a
+time for each version), both versions ran at the same time, so under the same load, next to other programs and to a build.
+The load makes the level against Stockfish less comparable with the rows above; the pair is comparable.
