@@ -3,6 +3,8 @@
 Rule (Martin, 2026-12-26): **every version handed over comes with its Lichess puzzle results and its
 estimated Elo, compared with the previous version.** A version without these figures is not finished.
 
+**End every installation of a version, on every PC, with** `powershell -ExecutionPolicy Bypass -File scripts\set_installed_version.ps1 -InstallDir <folder of the version>`: the desktop shortcut and the only OptiChess taskbar pin open it (exit code 0; otherwise do what the message says).
+
 ## What to give
 
 1. Lichess puzzles: number, solved, rate, time per move, at 500 iterations (deterministic) and at 0.1 s
