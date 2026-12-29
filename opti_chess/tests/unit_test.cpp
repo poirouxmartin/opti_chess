@@ -3959,8 +3959,10 @@ TEST(TranspositionTable, QuiescenceRepetitionDrawNotStored) {
 		return m;
 	};
 	g_buffers_full_logged = false; g_tt_main_search = false;
+	// Without the pawns b4 and h5 White is worse, so that the draw is worth more than any other line: with them
+	// both searches stopped at the same static value and the test did not tell them apart
 	Board b;
-	b.from_fen("2kr1r2/Q7/2p5/7P/1PP5/4Pp2/P7/2K5 w - - 0 1");
+	b.from_fen("2kr1r2/Q7/2p5/8/2P5/4Pp2/P7/2K5 w - - 0 1");
 	b.make_move(mv(0, 6, 1, 5), false, true); // Qb6
 	b.make_move(mv(5, 2, 5, 1), false, true); // f2
 	b.make_move(mv(1, 5, 2, 5), false, true); // Qxc6+
@@ -4003,7 +4005,8 @@ TEST(TranspositionTable, QuiescenceRepetitionDrawNotStored) {
 	// Table kept: the history-free search must not inherit the path-local draw
 	const int v_after = fresh_q();
 	cout << "q ref=" << v_ref << " hist=" << v_hist << " after=" << v_after << endl;
-	EXPECT_NE(v_hist, v_ref); // the scenario does exercise a path-local draw
+	EXPECT_EQ(v_hist, 0);     // the scenario does exercise a path-local draw
+	EXPECT_LT(v_ref, -100);
 	EXPECT_EQ(v_after, v_ref);
 	monte_board_buffer.reset(); monte_node_buffer.reset(); transposition_table.clear();
 }
@@ -8772,7 +8775,8 @@ TEST(EvalPawnStructure, PassedPawnsWorthLessWithPieces) {
 
 // Golden checksum of the full static evaluation (value, uncertainty, winnability, average
 // score) and of the sorted move order over fixed-seed random playouts, captured again on
-// 2026-12-25 with the refitted weights (docs/THREATS-2512.md, section 3).
+// 2026-12-29 after the new king evaluation (47d7614, a26a969, a077117) and the passed pawns weighted by the
+// pieces left (4b26341, 8de0c39); docs/FINE70-CLOCK-2912.md, section 6.
 // Guards the speed-only refactors of the evaluation, move generation and ordering: a pure
 // optimisation keeps it. An intentional evaluation change re-captures it (say so in the commit).
 TEST(EvalIdentity, FullEvaluationGolden) {
@@ -8825,7 +8829,7 @@ TEST(EvalIdentity, FullEvaluationGolden) {
     }
     cout << "  EvalIdentity: positions=" << positions << " checksum=" << std::hex << h << std::dec << endl;
     EXPECT_EQ(positions, 19627);
-    EXPECT_EQ(h, 0xb375602ab4cc4336ULL);
+    EXPECT_EQ(h, 0x1f899d9146d9c75aULL);
 }
 
 // Golden checksum of the move lists: order out of get_moves (std::sort is unstable, so the sorted
