@@ -254,11 +254,12 @@ struct ZobristEntry {
 ```cpp
 if (tt_entry && tt_entry->_depth >= depth) {
     if TT_EXACT:    cut immediately, return tt_eval
-    if TT_BETA && tt_eval >= beta:    cut, return beta
-    if TT_ALPHA && tt_eval <= alpha:  cut, return alpha
-    also: _deep_evaluation._value = (tt_eval | beta | alpha) * color
+    if TT_BETA && tt_eval >= beta:    cut, return tt_eval
+    if TT_ALPHA && tt_eval <= alpha:  cut, return tt_eval
+    also: _deep_evaluation._value = tt_eval * color
 }
 ```
+Quiescence is fail-soft: the bound found is kept, never replaced by the bound of the window. Otherwise a refuted move ties with the best one and gives the node its uncertainty and its move (`docs/MINIMAX-CHOICE-2912.md`).
 
 ### 7.3 Store
 Store sites inside `quiescence`:
@@ -266,9 +267,9 @@ Store sites inside `quiescence`:
 |------|-------|------|---------|
 | 770 | `stand_pat` | TT_EXACT | emergency cutoff (depth ≤ -4) ⚠️ not actually exact |
 | 778 | `stand_pat` | TT_EXACT | depth ≤ 0 and not in check ⚠️ not actually exact |
-| 801 | `beta` | TT_BETA | stand_pat ≥ beta + margin |
-| 982 | `beta` | TT_BETA | beta cutoff after searching a child |
-| 996 | `alpha` | TT_ALPHA on fail-low, otherwise TT_EXACT | normal exit |
+| 801 | `stand_pat` | TT_BETA | stand_pat ≥ beta + margin |
+| 982 | `score` | TT_BETA | beta cutoff after searching a child |
+| 996 | best score found on fail-low, otherwise `alpha` | TT_ALPHA on fail-low, otherwise TT_EXACT | normal exit |
 
 ### 7.4 Replacement policy
 `zobrist.cpp:109`: the entry with the **greater** depth is kept (depth-preferred).

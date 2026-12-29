@@ -275,3 +275,55 @@ TEST(GuiAnalysis, TheReplyGivingTheValueIsCheckedFirst) {
 	EXPECT_GT(nodes, 20);
 	EXPECT_EQ(others, 0);
 }
+
+// 1r2qrk1/... after 22...: every move of Black loses, the scores shown must say so. A value of +16 or +15 came
+// with a score of 0.88 (f5) or 0.82 (Qe7): the quiescence search gave a refuted move the bound of its window as
+// a value, equal to the best move, and the node took the uncertainty of the refuted one.
+TEST(GuiAnalysis, AWonValueIsShownWithAWonScore) {
+	with_gui("1r2qrk1/p1p2p2/6p1/2bP4/P5Q1/1P3N2/2P3P1/R1B2K1R b - - 2 22", 150000, [](GUI& gui) {
+		int shown = 0, wrong = 0;
+		float lowest = 1.0f;
+		analyse(gui, 24000, [&](const int done) {
+			if (done < 2000) return;
+			for (auto const& [m, link] : gui._root_exploration_node->_children) {
+				if (link._node == nullptr) continue;
+				const Evaluation e = link._node->_deep_evaluation.shown();
+				if (e._value < 1400) continue;
+				shown++;
+				lowest = min(lowest, e._avg_score);
+				if (e._avg_score < 0.97f && wrong++ < 5)
+					cout << "  wrong at " << done << ": " << move_to_uci(*gui._board, m) << " " << e._value << " score " << e._avg_score << endl;
+			}
+		});
+		cout << "  scores shown " << shown << ", wrong " << wrong << ", lowest " << lowest << endl;
+		EXPECT_GT(shown, 1000);
+		EXPECT_EQ(wrong, 0);
+	});
+}
+
+// Same game, a few moves later: the end of the variation. 29.Qxf8+ (+6) or 29.Qe7+ (a queen for nothing) had the
+// value of the best move, 29.Qxg6 (+18), and was the move shown.
+TEST(GuiAnalysis, ARefutedCaptureIsNotTheMoveShown) {
+	with_gui("1r2kr2/p1p1b1Q1/5pp1/3P4/P7/1P3N2/2P3P1/R1B2K2 b - - 1 27", 150000, [](GUI& gui) {
+		analyse(gui, 5000, [](int) {});
+		Board target;
+		target.from_fen("4kr2/prp3Q1/3b1ppB/3P4/P7/1P3N2/2P3P1/R4K2 w - - 4 29");
+		std::set<Node*> seen;
+		vector<Node*> stack = { gui._root_exploration_node };
+		int found = 0;
+		while (!stack.empty()) {
+			Node* const node = stack.back();
+			stack.pop_back();
+			if (!seen.insert(node).second) continue;
+			for (auto const& [m, link] : node->_children) if (link._node != nullptr) stack.push_back(link._node);
+			if (node->_board->_zobrist_key != target._zobrist_key || node->_children.empty()) continue;
+			found++;
+			EXPECT_EQ(move_to_uci(*node->_board, node->get_display_continuation_move()), "g7g6");
+			for (auto const& [m, link] : node->_children)
+				if (move_to_uci(*node->_board, m) == "g7f8") {
+					EXPECT_LT(link._node->_deep_evaluation._value, node->_deep_evaluation._value) << "a bound under the best move";
+				}
+		}
+		EXPECT_GT(found, 0);
+	});
+}

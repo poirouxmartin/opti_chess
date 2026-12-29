@@ -2804,6 +2804,8 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 		const int tt_eval = tt_denormalize_mate(tt_entry->_eval, _board->_moves_count); // #3: de-canonise the mate distance against the current node's _moves_count
 		bool tt_cutoff = false;
 
+		// A bound that cuts is kept as it was found, never replaced by the bound of the window: a
+		// refuted move would tie with the best one, whose value is that bound (docs/MINIMAX-CHOICE-2912.md)
 		if (tt_entry->_flag == TT_EXACT) {
 			_deep_evaluation._value = tt_eval * color;
 			tt_cutoff = true;
@@ -2812,11 +2814,11 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 			// TT_STANDPAT = static lower bound: consumed exactly like TT_BETA (cutoff
 			// only when tt_eval >= beta -> a sound fail-high). Never a window-independent
 			// "exact" cutoff on a static evaluation (BUGFIXES #4).
-			_deep_evaluation._value = beta * color;
+			_deep_evaluation._value = tt_eval * color;
 			tt_cutoff = true;
 		}
 		else if (tt_entry->_flag == TT_ALPHA && tt_eval <= alpha) {
-			_deep_evaluation._value = alpha * color;
+			_deep_evaluation._value = tt_eval * color;
 			tt_cutoff = true;
 		}
 
@@ -2845,9 +2847,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 		transposition_table._stats._cutoffs++;
 		_time_spent += clock() - begin_monte_time;
 		QCOUNT(tt_cutoff);
-		if (tt_entry->_flag == TT_EXACT) return tt_eval;
-			if (tt_entry->_flag == TT_ALPHA) return alpha;
-			return beta; // TT_BETA / TT_STANDPAT: lower bound (fail-high) -> beta
+		return tt_eval;
 		}
 	}
 
@@ -2895,7 +2895,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 		_time_spent += clock() - begin_monte_time;
 		QCOUNT(beta1);
 		//cout << "beta cutoff1: " << stand_pat << " >= " << beta << " + " << beta_margin << endl;
-		return beta;
+		return stand_pat;
 	}
 
 	// TODO: try stand-pat pruning (futility pruning)
@@ -2911,6 +2911,10 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 	}
 
 	int move_index = 0;
+
+	// Best score found: the value returned when nothing reaches alpha (fail-soft)
+	int best_score = in_check ? -INT32_MAX : stand_pat;
+	Move best_scored_move;
 
 	sort_pending_moves();
 
@@ -3020,6 +3024,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 
 				if (stand_pat + best_estimation + delta < alpha) {
 					QCOUNT(moves_pruned_delta);
+					best_score = max(best_score, stand_pat + best_estimation + delta); // upper bound of the skipped move
 					continue; // Skip this move
 				}
 			}
@@ -3203,8 +3208,13 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 				transposition_table.store(_board->_zobrist_key, tt_normalize_mate(score, _board->_moves_count), depth, TT_BETA, _deep_evaluation.uncertainty_byte()); // #5: store actual score, not beta
 			_time_spent += clock() - begin_monte_time;
 			QCOUNT(beta2);
-			return beta;
+			return score;
 		}
+
+			if (score > best_score) {
+				best_score = score;
+				best_scored_move = move;
+			}
 
 			// Raise alpha if the static evaluation is higher
 			if (score > alpha) {
@@ -3235,7 +3245,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 			for (auto const& [move, child_link] : _children) {
 				if (!child_link._node) continue;
 				const long long v = child_link._node->_deep_evaluation._value * side_sign;
-				if (v > best_value) {
+				if (v > best_value || (v == best_value && move == best_scored_move)) {
 					best_value = v;
 					best_move = move;
 				}
@@ -3271,6 +3281,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 	// TT_BETA) instead of TT_EXACT avoids window-independent false cutoffs
 	// (this unblocked #11 plan A). On the rare exact tie
 	// child==stand_pat, TT_EXACT degrades to TT_STANDPAT: conservative, so sound.
+	const int result = alpha > original_alpha || best_score == -INT32_MAX ? alpha : best_score;
 	TTFlag tt_flag;
 	if (alpha <= original_alpha)
 		tt_flag = TT_ALPHA;
@@ -3281,13 +3292,13 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 	// A value that depends on a path-local repetition draw below is not a value of
 	// the position: storing it would hand the draw to every transposition.
 	if (g_q_path_draws == q_path_draws_at_entry)
-		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(alpha, _board->_moves_count), depth, tt_flag, _deep_evaluation.uncertainty_byte()); // #3 canonised mate
+		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(result, _board->_moves_count), depth, tt_flag, _deep_evaluation.uncertainty_byte()); // #3 canonised mate
 
 	// Computation time
 	_time_spent += clock() - begin_monte_time;
 
 	QCOUNT(normal);
-	return alpha;
+	return result;
 }
 
 // Returns the number of fully explored child nodes

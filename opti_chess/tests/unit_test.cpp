@@ -2089,6 +2089,34 @@ TEST(Quiescence, NoStandPatCutoffInCheck) {
     monte_board_buffer.remove();
 }
 
+// A bound is not a value. After Qe6+ (the best move, +15), Qxg6+ is searched with +15 as its bound to beat: a bound read
+// from the table was then stored as its value, +15 too, with the uncertainty of another line. The move shown was Qxg6+
+// and the score of the whole variation fell from 0.99 to 0.92.
+TEST(Quiescence, ARefutedMoveDoesNotTieWithTheBestOne) {
+    transposition_table.clear();
+    Board b;
+    b.from_fen("1r2krQ1/p1p5/5p2/3P4/Pb6/1P3N2/2P3P1/R1B2K2 w - - 3 30");
+    monte_node_buffer.init(50000, false);
+    monte_board_buffer.init(50000, false);
+
+    Node n(&b);
+    Evaluator ev;
+    const int v = n.quiescence(&monte_board_buffer, &ev, 10, 0.005, 5.0);
+    EXPECT_EQ(v, n._deep_evaluation._value) << "value returned and value stored";
+    EXPECT_GT(n._deep_evaluation.shown()._avg_score, 0.98f);
+    int best = 0;
+    for (auto const& [m, link] : n._children) {
+        ASSERT_NE(link._node, nullptr);
+        best += link._node->_deep_evaluation._value == n._deep_evaluation._value;
+    }
+    EXPECT_EQ(best, 1) << "moves with the value of the best one";
+    EXPECT_EQ(move_to_uci(b, n.get_display_continuation_move()), "g8e6");
+
+    transposition_table.clear();
+    monte_node_buffer.remove();
+    monte_board_buffer.remove();
+}
+
 // B-15 residue (docs/B15-RESIDUALS.md): an MCTS node in check whose evasions are
 // not all fully explored must not keep its own value as a stand-pat floor in
 // backup_value. Quiescence creates every evasion as a child; deeper search then
