@@ -3379,6 +3379,9 @@ static bool is_passed_push(const Board* b, const Move& move) {
 	return true;
 }
 
+// Share of the visits of a node that goes to the child giving it its value
+static constexpr double VALUE_CHILD_SHARE = 0.5;
+
 // Returns a pseudo-random child node, weighted by evaluations and node counts
 Move Node::pick_random_child(const double alpha, const double beta, const double gamma, const DagExcl* dag_excl, const PositionHistory* path) {
 	// Positions where every move wins and the search wastes time separating them:
@@ -3406,19 +3409,39 @@ Move Node::pick_random_child(const double alpha, const double beta, const double
 	// Best winning chance
 	double max_avg_score = 0.0;
 
-	for (auto const& [_, child_link] : _children) {
+	// Child giving its value to this node
+	Move best_value_move = Move();
+	Node* best_value_child = nullptr;
+	bool value_tied = false;
+
+	for (auto const& [move, child_link] : _children) {
 		Node* child = child_link._node;
 		if (child == nullptr) continue; // shared-tree claim placeholder
 		// A child repeating a position of the search path is a draw for this path
 		const Evaluation* rep_eval = path_child_eval(path, child);
 		const Evaluation& e = rep_eval != nullptr ? *rep_eval : child->_deep_evaluation;
+		if (e._value * color == max_eval) value_tied = true;
 		if (e._value * color > max_eval) {
+			value_tied = false;
 			max_eval = e._value * color;
+			best_value_move = move;
+			best_value_child = child;
 		}
 
 		if (_board->_player ? e._avg_score > max_avg_score : 1 - e._avg_score > max_avg_score) {
 			max_avg_score = _board->_player ? e._avg_score : 1 - e._avg_score;
 		}
+	}
+
+	// The value of this node is the one of that child: half of the visits check it, the scores below
+	// share the others. Without this rule a node of 9134 visits kept the value of a reply searched 166
+	// times, whose refutation had 2 visits (docs/FINE70-CLOCK-2912.md, section 4). Tied values rest on
+	// no child in particular: the scores decide.
+	if (dag_excl == nullptr && best_value_child != nullptr && !value_tied && best_value_child->_can_explore
+		&& best_value_child->_iterations < VALUE_CHILD_SHARE * _iterations
+		&& !(path != nullptr && position_is_draw_by_repetition(*path, *best_value_child->_board))) {
+		_children[best_value_move]._chosen_iterations++;
+		return best_value_move;
 	}
 
 	MoveScoreList move_scores = get_move_scores(alpha, beta, false, -100, max_eval, max_avg_score, path);

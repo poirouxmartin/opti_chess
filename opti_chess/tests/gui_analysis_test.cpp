@@ -2,6 +2,7 @@
 // GUI::play_move_keep, on Fine #70. Verdicts of the positions: Stockfish 17 (fine70_verdicts.h).
 #include <gtest/gtest.h>
 #include <random>
+#include <set>
 #include <thread>
 #include "gui.h"
 #include "uci.h"
@@ -231,4 +232,46 @@ TEST(GuiAnalysis, BotPlaysOnWhenItsOpponentsClockIsAtZero) {
 		EXPECT_FALSE(gui._time) << "the bot's own flag ends the game";
 		EXPECT_EQ(gui._time_white, 0);
 	});
+}
+
+// The same two games: 23.Rd6 was played on a value (+152) given by 23...Rxd6, seen 166 times out of
+// 9134, whose refutation 24...Rc2+ had 2 visits. The reply that gives its value to a position is the
+// next one searched while it has less than half of the visits. Positions where White lost value.
+TEST(GuiAnalysis, TheReplyGivingTheValueIsCheckedFirst) {
+	const char* const games[] = {
+		"2rqk2r/1ppbb1p1/2n1p3/1N1p1pNp/p2P1n1P/P2BPQ2/1PP2PP1/R3K2R w KQk - 0 14",
+		"2r2r2/1p3k2/2p1p1p1/n2p1pPp/3P1Q2/qP2P3/4BPP1/1R3K1R w - - 0 24",
+		"4n3/4k3/4p1p1/5pP1/1rB2P1R/1P2K3/6P1/8 w - - 1 46",
+		"2rr4/1p3pkp/p3pp2/2P5/1P2p3/P3P2P/4KPP1/3R3R w - - 4 23",
+	};
+	int nodes = 0, others = 0;
+	for (const char* fen : games) {
+		with_gui(fen, 60000, [&](GUI& gui) {
+			analyse(gui, 3000, [](int) {});
+			std::set<Node*> seen;
+			vector<Node*> stack = { gui._root_exploration_node };
+			while (!stack.empty()) {
+				Node* const node = stack.back();
+				stack.pop_back();
+				if (!seen.insert(node).second || node->_iterations < 100) continue;
+				const int color = node->_board->get_color();
+				const Node* best = nullptr;
+				Move best_move;
+				bool tied = false;
+				for (auto const& [m, link] : node->_children) {
+					if (link._node == nullptr) continue;
+					stack.push_back(link._node);
+					const int diff = best == nullptr ? 1 : (link._node->_deep_evaluation._value - best->_deep_evaluation._value) * color;
+					if (diff > 0) { best = link._node; best_move = m; tied = false; }
+					else if (diff == 0) tied = true;
+				}
+				if (best == nullptr || tied || !best->_can_explore || best->_iterations * 2 >= node->_iterations) continue;
+				nodes++;
+				for (int i = 0; i < 4; i++) others += !(node->pick_random_child(0.005, 5.0, 1.10) == best_move);
+			}
+		});
+	}
+	cout << "  positions " << nodes << ", searches given to another reply " << others << endl;
+	EXPECT_GT(nodes, 20);
+	EXPECT_EQ(others, 0);
 }
