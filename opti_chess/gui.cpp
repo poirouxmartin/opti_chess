@@ -165,12 +165,18 @@ void GUI::check_flag() {
 		return;
 	// The site decides who lost on time: ours is only a copy, late or early by a fraction of a second.
 	// Stopping it froze the bot in games that went on (a mate in one never played).
-	if (_binding_solo || _binding_full) {
+	// In a game of our own the bot plays on too when its opponent's clock is at zero: the user may go on,
+	// or play the moves of another program with another clock.
+	const auto bot_plays_on = [this](const bool white) {
+		return is_zero(white) && !is_zero(!white) && (white ? _time_white : _time_black) > 0;
+	};
+	if (_binding_solo || _binding_full || bot_plays_on(true) || bot_plays_on(false)) {
 		_time_white = max<clock_t>(_time_white, 0);
 		_time_black = max<clock_t>(_time_black, 0);
 		return;
 	}
-	const bool white_flagged = _time_white <= 0;
+	// Both at zero: the opponent's flag had fallen before, the bot's falls now
+	const bool white_flagged = _time_white <= 0 && !(_time_black <= 0 && is_zero(false) && !is_zero(true));
 	stop_time();
 	if (white_flagged) _time_white = 0; else _time_black = 0;
 	debug_log("[flag] %s out of time", white_flagged ? "White" : "Black");
@@ -1034,6 +1040,8 @@ bool GUI::play_move_keep(Move move)
 		// from here. Otherwise the board "teleports" to another line.
 		bool recycle_ok = false;
 		Node* next_root = nullptr;
+		Board expect = *_board;
+		expect.make_move(move, false, true);
 		if (_root_exploration_node->_children.contains(move)) {
 			next_root = _root_exploration_node->_children[move]._node;
 
@@ -1041,8 +1049,6 @@ bool GUI::play_move_keep(Move move)
 				(void*)next_root, next_root ? next_root->_parent_count : -1);
 
 			if (next_root && next_root->_board) {
-				Board expect = *_board;
-				expect.make_move(move, false, true);
 				recycle_ok = (expect == *next_root->_board);
 				if (!recycle_ok)
 					debug_log("[play_move_keep] CRITICAL: recycled board mismatch, falling back to fresh move");
@@ -1092,6 +1098,11 @@ bool GUI::play_move_keep(Move move)
 			// Reassign _board BEFORE recycling the old root so that _board
 			// is never a dangling pointer to a recycled buffer slot.
 			_board = _root_exploration_node->_board;
+
+			// A shared node carries the counters of the line that created it, not those of the game
+			// (wrong move numbers in the PGN, wrong 50-move clock)
+			_board->_moves_count = expect._moves_count;
+			_board->_half_moves_count = expect._half_moves_count;
 
 			// Propagate game history to new root's board (child boards lose
 			// _positions_history during copy_data in grogros_zero)
