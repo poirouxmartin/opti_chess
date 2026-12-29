@@ -301,7 +301,7 @@ void GUI::draw_test_detail(const Rectangle& r) {
 	};
 	if (p.curve.empty()) card(r.x, NO_VALUE, running ? "..." : tr(Txt::not_checked), "GrogrosZero", ui::ACCENT_TEXT);
 	else card(r.x, p.curve.back().best, label_of(p.curve.back().score), "GrogrosZero", ui::ACCENT_TEXT);
-	const string stockfish = p.added ? "Stockfish" : "Stockfish 17";
+	const string stockfish = p.added ? "Stockfish" : _tests.stockfish_name();
 	if (p.stockfish.empty()) card(r.x + card_w + GAP, NO_VALUE, "", _tests.stockfish().empty() ? tr(Txt::no_stockfish) : stockfish, ui::CHANCE_WHITE);
 	else card(r.x + card_w + GAP, p.stockfish[0].san, reference_label(p.stockfish[0].score), stockfish, ui::CHANCE_WHITE);
 
@@ -311,7 +311,7 @@ void GUI::draw_test_detail(const Rectangle& r) {
 	const bool undecided = p.expected.rfind("undecided:", 0) == 0;
 	x = r.x;
 	if (!_layout.narrow) {
-		const string head = tr(undecided ? Txt::to_decide : Txt::expected);
+		const string head = tr(undecided ? Txt::to_decide : known_failure(p) && p.verdict != Verdict::pass ? Txt::known_failure : Txt::expected);
 		_ui.text(head, x, y, S::small, ui::DIM);
 		x += _ui.text_width(head, S::small) + 10.0f;
 	}

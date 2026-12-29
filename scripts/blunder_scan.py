@@ -16,6 +16,8 @@ import chess
 import chess.engine
 import chess.pgn
 
+import reference_engine
+
 ENGINE_NAME = "OptiChess"
 MATE_SCORE = 10000
 SCORE_CLIP = 2000
@@ -31,7 +33,7 @@ CSV_FIELDS = ["file", "round", "move_no", "side", "ply", "fen", "played", "best"
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--pgn", nargs="+", required=True, help="PGN files to scan")
-    parser.add_argument("--stockfish", required=True, help="path to the Stockfish binary")
+    parser.add_argument("--stockfish", help="path to the Stockfish binary (default: the reference engine)")
     parser.add_argument("--depth", type=int, default=12, help="analysis depth (default 12)")
     parser.add_argument("--threshold", type=int, default=150,
                         help="mistake threshold in centipawns (default 150)")
@@ -181,7 +183,7 @@ def main():
     args = parse_args()
     flagged = []
     total_games = 0
-    engine = chess.engine.SimpleEngine.popen_uci(args.stockfish)
+    engine = chess.engine.SimpleEngine.popen_uci(reference_engine.resolve(args.stockfish))
     try:
         engine.configure({"Threads": args.threads, "Hash": 64})
         if "UCI_LimitStrength" in engine.options:

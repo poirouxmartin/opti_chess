@@ -12,6 +12,8 @@ namespace fs = std::filesystem;
 
 namespace {
 	constexpr const char* POSITIONS_FILE = "resources/tests/positions.txt";
+	constexpr const char* REFERENCE_ENGINE_FILE = "resources/tests/stockfish.txt";
+	constexpr const char* KNOWN_FAILURE = "known failure:";
 	constexpr const char* ADDED_FILE = "data/test_positions.txt";
 	constexpr const char* ITERATIONS_FILE = "data/test_iterations.txt";
 	constexpr const char* PUZZLES_FILE = "tests/lichess_5000.txt";
@@ -173,7 +175,7 @@ vector<Condition> check_conditions(const TestPosition& p) {
 		for (size_t at; (at = rest.find(" or ")) != string::npos; rest = rest.substr(at + 4)) result.push_back({ trim(rest.substr(0, at)) });
 		result.push_back({ trim(rest) });
 	}
-	else for (const string& c : split(p.expected, ';')) result.push_back({ c });
+	else for (const string& c : split(known_failure(p) ? p.expected.substr(string(KNOWN_FAILURE).size()) : p.expected, ';')) result.push_back({ c });
 	for (Condition& c : result) c.verdict = check_condition(p, c.text);
 	return result;
 }
@@ -188,6 +190,8 @@ Verdict check_position(const TestPosition& p) {
 	}
 	return result;
 }
+
+bool known_failure(const TestPosition& p) { return p.expected.rfind(KNOWN_FAILURE, 0) == 0; }
 
 bool expected_bound(const TestPosition& p, string& label, double& pawns) {
 	for (const Condition& c : check_conditions(p)) {
@@ -210,7 +214,7 @@ string bug_report(const TestPosition& p) {
 	std::ostringstream s;
 	s << "OptiChess, " << p.title << "\nBuild: " << __DATE__ << " " << __TIME__ << "\nFEN: " << p.fen << "\n";
 	const char* names[] = { "not run", "OK", "WRONG", "not decided" };
-	s << "Result: " << names[(int)p.verdict] << (p.crashed ? ", the calculation ended before its last iteration" : "") << "\n";
+	s << "Result: " << names[(int)p.verdict] << (p.verdict == Verdict::fail && known_failure(p) ? " (known failure)" : "") << (p.crashed ? ", the calculation ended before its last iteration" : "") << "\n";
 	for (const Condition& c : check_conditions(p)) s << "Expected: " << c.text << " (" << names[(int)c.verdict] << ")\n";
 	if (!p.stockfish.empty()) s << "Stockfish: " << p.stockfish[0].san << " " << score_label(p.stockfish[0].score) << "\n";
 	if (p.curve.empty()) return s.str();
@@ -503,13 +507,25 @@ void TestBench::refresh_engines() {
 	const string folder = folder_env != nullptr ? folder_env : find_upwards("engines");
 	engines.clear();
 	_stockfish.clear();
+	_stockfish_version.clear();
 	std::error_code error;
+	std::ifstream reference(REFERENCE_ENGINE_FILE);
+	for (string line; std::getline(reference, line);) {
+		const size_t at = line.find('=');
+		if (at == string::npos || line[0] == '#') continue;
+		const string key = trim(line.substr(0, at)), value = trim(line.substr(at + 1));
+		if (key == "version") _stockfish_version = value;
+		else if (key == "path" && fs::exists(value, error)) _stockfish = value;
+	}
 	if (!folder.empty())
 		for (auto const& entry : fs::directory_iterator(folder, error)) {
 			if (entry.path().extension() != ".exe") continue;
 			string name = entry.path().filename().string();
 			std::transform(name.begin(), name.end(), name.begin(), [](const unsigned char c) { return (char)std::tolower(c); });
-			if (name.rfind("stockfish", 0) == 0) _stockfish = entry.path().string();
+			if (name.rfind("stockfish", 0) == 0) {
+				// Another machine than the one of the path: the same version only, another one gives other values
+				if (_stockfish.empty() && name.find(_stockfish_version) != string::npos) _stockfish = entry.path().string();
+			}
 			else engines.push_back(entry.path().string());
 		}
 	std::sort(engines.begin(), engines.end());

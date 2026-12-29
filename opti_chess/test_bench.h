@@ -7,7 +7,8 @@
 //    analysis on the board goes on meanwhile, the memory is given back at the end, and Stop ends the process.
 //  - One job at a time; "Check all" queues the positions.
 //  - Values are White's, in centipawns, like everywhere in the GUI.
-//  - Files: resources/tests/positions.txt (the list, format explained inside), data/test_positions.txt (positions
+//  - Files: resources/tests/positions.txt (the list, format explained inside), resources/tests/stockfish.txt (version
+//    and path of the reference engine), data/test_positions.txt (positions
 //    added by the user), data/test_iterations.txt (iterations chosen per position), tests/lichess_5000.txt and
 //    tests/lichess_5000_ref.txt (puzzles, results of the last version), engines/ (earlier versions and Stockfish).
 // See also: child_process.h, docs/TESTS-TAB.md.
@@ -65,6 +66,8 @@ string position_line(const TestPosition& p);
 struct Condition { string text; Verdict verdict = Verdict::none; };
 vector<Condition> check_conditions(const TestPosition& p);
 Verdict check_position(const TestPosition& p);
+// "known failure: ..." in `expected`: judged like the others, only shown as already known
+bool known_failure(const TestPosition& p);
 // "at least +4.00", for the title of the curve and its line; false when there is no such bound
 bool expected_bound(const TestPosition& p, string& label, double& pawns);
 string bug_report(const TestPosition& p);
@@ -152,6 +155,7 @@ public:
 	void load();
 	void refresh_engines();
 	string stockfish() const { return _stockfish; } // "" when it is not there
+	string stockfish_name() const { return _stockfish_version.empty() ? "Stockfish" : "Stockfish " + _stockfish_version; }
 
 	Job job() const { return _job; }
 	int running_position() const { return _job == Job::position ? _position : -1; }
@@ -178,7 +182,7 @@ private:
 	std::deque<int> _queue;
 	std::chrono::steady_clock::time_point _started;
 	ChildProcess _process;
-	string _stockfish;
+	string _stockfish, _stockfish_version; // path; version of resources/tests/stockfish.txt
 	bool _loaded = false;
 
 	bool launch(Job job, const vector<string>& args);

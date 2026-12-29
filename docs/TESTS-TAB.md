@@ -15,11 +15,12 @@
 ## Files
 
 - `resources/tests/positions.txt`: the list. The format and the criteria are explained at the top of the file. Position 18
-  is `undecided: best Qc2 or no mate`: the two criteria are shown and the position is counted neither as good nor as bad.
-  Keep one of the two texts to decide.
+  is `known failure: best Qc2` (Martin, 2026-12-29): it counts as bad until the engine finds Qc2, at 20 000 iterations it still plays Qb5.
+- `resources/tests/stockfish.txt`: version and path of the reference engine (`RELEASE.md`, "Reference engine").
 - `data/test_positions.txt`, `data/test_iterations.txt`: positions added and iterations chosen, written by the program.
 - `engines/`, beside the program or in a folder above it (or `OPTI_ENGINES`): the opponents of the match, any UCI
-  `.exe`. The name of the file is the name shown. A file whose name starts with `stockfish` is not an opponent: it gives the
+  `.exe`. The name of the file is the name shown. A file whose name starts with `stockfish` is not an opponent: the one with the
+  version of `stockfish.txt` replaces its path on another machine, the other ones are left aside. The reference engine gives the
   values of the replay (depth 16) and of the added positions (depth 22). Without it GrogrosZero judges the replay itself, at 4 000 iterations per
   position. For an old version without UCI see `scripts/old_build_uci_adapter.h`.
 - `tests/lichess_5000_ref.txt`: puzzles solved by the last version, written by `scripts/puzzle_reference.py`.

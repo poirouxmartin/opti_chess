@@ -13,13 +13,23 @@ estimated Elo, compared with the previous version.** A version without these fig
 3. The conditions: machine, games in parallel, pace, number of games, exact commits.
 4. What is measured, what is estimated, what is not proven.
 
+## Reference engine
+
+Always the latest stable release of Stockfish, never a pre-release (Martin, 2026-12-29). Version and path are in one file,
+`opti_chess/resources/tests/stockfish.txt`, read by the scripts and by the Tests tab. Now: Stockfish 19.
+
+- Check before a series of measures: `python scripts/reference_engine.py` (fails when a newer stable release is out).
+- Update: official Windows build in a new folder, the two lines of the file, then the values of `positions.txt` again.
+- `UCI_Elo 1800` of one version is not the one of another. **Scores against 17 or 17.1 are never compared with scores against 19**:
+  to compare a branch with main, play both against the current reference. The scripts refuse another version.
+
 ## How to measure
 
 - Puzzles, from `opti_chess/`, `OPTI_SEED=42`: `opti_chess_tests --gtest_filter=Puzzle.LichessBenchmark5000`
   with `OPTI_PUZZLE_NODES=500`, then without it and with `OPTI_PUZZLE_TIME=0.1`. `OPTI_BENCH_LOG` gives one
   line per puzzle; `OPTI_PUZZLE_SKIP` and `OPTI_PUZZLE_MAX` split the run into parts. Compare two versions on
   the puzzles that changed: chi2 = (|lost - won| - 1)^2 / (lost + won), significant above 3.84.
-- Elo: `python scripts/strength_match.py --engine <cli> --stockfish <path> --sf-elo 1800 --tc 10+0.1
+- Elo: `python scripts/strength_match.py --engine <cli> --sf-elo 1800 --tc 10+0.1
   --rounds 4 --concurrency 4` (200 games). Direct match: `--opponent-uci <previous cli>`.
 - Measures on the clock need a quiet machine: nothing heavy next to them, versions one after the other.
 
@@ -38,7 +48,10 @@ estimated Elo, compared with the previous version.** A version without these fig
 
 ## Versions
 
-| Version | Puzzles, 500 iterations | Puzzles, 0.1 s per move | Against Stockfish 1800 (200 games) | Estimated Elo |
+No row is measured against Stockfish 19 yet: all the scores below are against 17 or 17.1, so the next version needs main measured
+again next to it.
+
+| Version | Puzzles, 500 iterations | Puzzles, 0.1 s per move | Against Stockfish 17 / 17.1 at 1800 (200 games) | Estimated Elo |
 |---|---|---|---|---|
 | `858f03c` (main, 2026-12-25) | 4093/5000, 81.9 % | 4087/5000, 81.7 % | 66.0 %, +115 [+71, +163] (measured on 2026-12-25) | about 1915 [1871, 1963] |
 | `03fc973` (test, 2026-12-26) | 4088/5000, 81.8 % | 4081/5000, 81.6 % | 68.8 %, +137 [+91, +188] | about 1937 [1891, 1988] |

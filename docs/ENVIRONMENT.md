@@ -101,7 +101,7 @@ Conventions:
 | `OPTI_SOLVE_TRACE` | `cli.cpp` (`solve`) | off | Set: one `trace` line (best move, value) per 500-iteration chunk. |
 | `OPTI_NO_BROWSER` | `main_gui.h` | off | GUI. Set: `Q` logs `[url] ...` instead of opening the browser (used by `scripts/gui_drive.ps1`). |
 | `OPTI_LANG` | `ui_text.h` | `en` | GUI. `fr`: texts of the interface in French. |
-| `OPTI_ENGINES` | `test_bench.cpp` | `engines/` | GUI, Tests tab. Folder of the earlier versions and of Stockfish. Default: `engines/` beside the program or in a folder above it. |
+| `OPTI_ENGINES` | `test_bench.cpp` | `engines/` | GUI, Tests tab. Folder of the earlier versions, and of the reference Stockfish when the path of `resources/tests/stockfish.txt` does not exist. Default: `engines/` beside the program or in a folder above it. |
 | `OPTI_JOB_THREADS` | `test_jobs.cpp` | a quarter of the threads, 4 at most | GUI, Tests tab. Threads of the Lichess puzzles. The number solved does not depend on it. |
 
 ## Tests and benchmarks

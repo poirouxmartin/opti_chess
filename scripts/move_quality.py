@@ -9,12 +9,12 @@ iteration budget (speed differences are measured separately with perf_compare).
   compare    paired comparison of two score CSVs (same position file)
 
 Examples (from the repo root):
-  python scripts/move_quality.py positions --stockfish SF.exe --games 120 --out C:/tmp/mq/pos.txt
-  python scripts/move_quality.py score --engine opti_chess_cli.exe --stockfish SF.exe \
+  python scripts/move_quality.py positions --games 120 --out C:/tmp/mq/pos.txt
+  python scripts/move_quality.py score --engine opti_chess_cli.exe \
       --positions C:/tmp/mq/pos.txt --nodes 1000 --env OPTI_NO_DAG=1 --out C:/tmp/mq/tree.csv
   python scripts/move_quality.py compare C:/tmp/mq/tree.csv C:/tmp/mq/dag.csv
 
-The engine is launched with the 'uci' argument. Stockfish scores are cached in
+The engine is launched with the 'uci' argument. Stockfish is the one of reference_engine.py. Stockfish scores are cached in
 <positions>.sfcache.json so every variant is scored against the same numbers.
 Requires python-chess (pip install chess).
 """
@@ -30,6 +30,7 @@ import threading
 import chess
 import chess.engine
 
+import reference_engine
 from strength_match import OPENINGS, opening_board
 
 PIECE_VALUE = {chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
@@ -92,10 +93,11 @@ def load_positions(path):
 
 
 class SfCache:
-    """Stockfish centipawns (side to move of the scored position) keyed by FEN."""
+    """Stockfish centipawns (side to move of the scored position) keyed by FEN, depth and version."""
 
     def __init__(self, path, stockfish, depth):
         self.path, self.stockfish, self.depth = path, stockfish, depth
+        self.version = reference_engine.reference()[0]
         self.lock = threading.Lock()
         self.data = {}
         if os.path.exists(path):
@@ -114,7 +116,7 @@ class SfCache:
         return self.local.sf
 
     def value(self, board):
-        key = f"{board.fen()}|{self.depth}"
+        key = f"{board.fen()}|{self.depth}|{self.version}"
         with self.lock:
             if key in self.data:
                 return self.data[key]
@@ -229,7 +231,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     q = sub.add_parser("positions")
-    q.add_argument("--stockfish", required=True)
+    q.add_argument("--stockfish", help="default: the reference engine")
     q.add_argument("--games", type=int, default=120)
     q.add_argument("--play-elo", type=int, default=2200)
     q.add_argument("--movetime", type=int, default=50, help="ms per self-play move")
@@ -239,7 +241,7 @@ def main():
     q.add_argument("--out", required=True)
     s = sub.add_parser("score")
     s.add_argument("--engine", required=True)
-    s.add_argument("--stockfish", required=True)
+    s.add_argument("--stockfish", help="default: the reference engine")
     s.add_argument("--positions", required=True)
     s.add_argument("--nodes", type=int, default=1000)
     s.add_argument("--depth", type=int, default=14, help="Stockfish scoring depth")
@@ -251,6 +253,8 @@ def main():
     c.add_argument("a")
     c.add_argument("b")
     args = p.parse_args()
+    if args.cmd != "compare":
+        args.stockfish = reference_engine.resolve(args.stockfish)
     {"positions": cmd_positions, "score": cmd_score, "compare": cmd_compare}[args.cmd](args)
 
 

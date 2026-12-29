@@ -111,7 +111,23 @@ TEST(TestBenchCriteria, FalseMateSeenOnTheWayCounts) {
 	EXPECT_NE(bug_report(p).find("Mate shown from iteration 100: Ka2 White mates in 4"), string::npos);
 }
 
-// Position 18: Martin has not chosen between the two criteria. Both are shown, neither counts
+// Position 18: the engine must find Qc2 and does not yet. The criterion is the same as without the prefix
+TEST(TestBenchCriteria, KnownFailureStaysAFailure) {
+	TestPosition p = result("known failure: best Kb2", "Kb1", { 100, 0 });
+	EXPECT_TRUE(known_failure(p));
+	ASSERT_EQ(check_conditions(p).size(), 1u);
+	EXPECT_EQ(check_conditions(p)[0].text, "best Kb2");
+	p.verdict = check_position(p);
+	EXPECT_EQ(p.verdict, Verdict::fail);
+	EXPECT_NE(bug_report(p).find("Result: WRONG (known failure)"), string::npos);
+	p.curve.back().best = "Kb2"; // found: nothing holds it back
+	EXPECT_EQ(check_position(p), Verdict::pass);
+	EXPECT_FALSE(known_failure(result("best Kb2", "Kb1", {})));
+	for (const TestPosition& q : parse_positions(read_all(LIST)))
+		if (q.name.rfind("#18", 0) == 0) EXPECT_EQ(q.expected, "known failure: best Qc2");
+}
+
+// Two criteria not chosen yet: both are shown, neither counts
 TEST(TestBenchCriteria, UndecidedIsNeitherGoodNorBad) {
 	const TestPosition p = result("undecided: best Kb2 or no mate", "Kb1", { 100, 0 });
 	EXPECT_EQ(check_position(p), Verdict::open);
@@ -330,7 +346,7 @@ TEST_F(TestBenchFiles, PuzzlesAgainstTheLastVersion) {
 TEST_F(TestBenchFiles, ReviewAndMatchLines) {
 	fs::create_directories("engines");
 	std::ofstream("engines/old.exe") << "x";
-	std::ofstream("engines/Stockfish_17.exe") << "x";
+	std::ofstream("engines/Stockfish_19.exe") << "x";
 	std::ofstream("engines/readme.txt") << "x";
 	TestBench bench;
 	no_job(bench);
@@ -353,6 +369,26 @@ TEST_F(TestBenchFiles, ReviewAndMatchLines) {
 	EXPECT_EQ(bench.match.played[0].sans.size(), 3u);
 	wait_end(bench, 10);
 	EXPECT_NE(bench.match.error, ""); // ended before the last game
+}
+
+// Only the version of stockfish.txt, wherever it is; never another one
+TEST_F(TestBenchFiles, ReferenceEngineIsTheVersionOfTheFile) {
+	const auto reference = [](const string& path) { std::ofstream("resources/tests/stockfish.txt") << "# text\nversion = 19\npath = " << path << "\n"; };
+	fs::create_directories("engines");
+	std::ofstream("engines/stockfish-17.exe") << "x";
+	std::ofstream("sf.exe") << "x";
+	TestBench bench;
+	reference("not/there.exe");
+	bench.refresh_engines();
+	EXPECT_EQ(bench.stockfish(), "");
+	EXPECT_EQ(bench.stockfish_name(), "Stockfish 19");
+	EXPECT_TRUE(bench.engines.empty()); // the other version is not an opponent either
+	std::ofstream("engines/stockfish-19.exe") << "x";
+	bench.refresh_engines();
+	EXPECT_NE(bench.stockfish().find("stockfish-19.exe"), string::npos);
+	reference("sf.exe");
+	bench.refresh_engines();
+	EXPECT_EQ(bench.stockfish(), "sf.exe");
 }
 
 // The real program, hidden, as the tab starts it

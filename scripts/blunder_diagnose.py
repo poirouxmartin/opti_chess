@@ -18,6 +18,8 @@ import subprocess
 import chess
 import chess.engine
 
+import reference_engine
+
 UCI_MOVE_RE = re.compile(r"\b([a-h][1-8][a-h][1-8][qrbn]?)\b")
 BEST_LINE_RE = re.compile(r"\bbest", re.IGNORECASE)
 SEARCH_TIMEOUT = 300
@@ -30,7 +32,7 @@ OUT_FIELDS = ["file", "round", "move_no", "phase", "played", "best", "refutation
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--csv", required=True, help="CSV written by blunder_scan.py")
-    parser.add_argument("--stockfish", required=True, help="path to the Stockfish binary")
+    parser.add_argument("--stockfish", help="path to the Stockfish binary (default: the reference engine)")
     parser.add_argument("--engine", required=True, help="path to opti_chess_cli.exe")
     parser.add_argument("--min-best", type=int, default=-100,
                         help="keep rows with best_score >= this (default -100)")
@@ -113,7 +115,7 @@ def main():
     rows = load_rows(args.csv, args.min_best, args.max_after, args.limit)
     results = []
     types = collections.Counter()
-    with chess.engine.SimpleEngine.popen_uci(args.stockfish) as sf:
+    with chess.engine.SimpleEngine.popen_uci(reference_engine.resolve(args.stockfish)) as sf:
         sf.configure({"Threads": 1, "Hash": 64})
         for row in rows:
             board = chess.Board(row["fen"])

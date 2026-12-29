@@ -22,6 +22,8 @@ public:
     StockfishAdapter& operator=(StockfishAdapter&&) noexcept;
 
     bool is_available() const;
+    // What the engine calls itself, "Stockfish 19"; "" when it does not answer
+    std::string name() const;
 
     void send(const std::string& cmd);
     std::string read_until(const std::string& token, int timeout_ms = 10000);

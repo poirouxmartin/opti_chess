@@ -1,0 +1,6 @@
+# The reference engine: the only place that holds its version and its path.
+# Read by the Tests tab (test_bench.cpp) and by the scripts (scripts/reference_engine.py).
+# Always the latest stable release of github.com/official-stockfish/Stockfish, never a pre-release.
+# How to update: docs/RELEASE.md, "Reference engine".
+version = 19
+path = C:/Users/poiro/Documents/Octave/stockfish-19/stockfish/stockfish-windows-x86-64-universal.exe

@@ -9,8 +9,11 @@ insufficient material); games longer than --max-plies are scored as draws.
 
 Example (from the repo root):
   python scripts/strength_match.py --engine opti_chess/build/windows-release/Release/opti_chess_cli.exe \
-      --stockfish C:/path/stockfish.exe --sf-elo 1800 --tc 10+0.1 --rounds 4 --concurrency 8 \
+      --sf-elo 1800 --tc 10+0.1 --rounds 4 --concurrency 8 \
       --pgn C:/tmp/match.pgn
+
+Stockfish is the one of reference_engine.py. A UCI_Elo of one version is not the one of another: scores
+against two versions of Stockfish are never compared.
 
 Requires python-chess (pip install chess).
 """
@@ -24,6 +27,8 @@ import time
 import chess
 import chess.engine
 import chess.pgn
+
+import reference_engine
 
 # Short, common opening lines (SAN). Played with both colours.
 OPENINGS = [
@@ -139,8 +144,8 @@ def elo(score):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--engine", required=True, help="opti_chess_cli.exe (run with the 'uci' argument)")
-    opp = p.add_mutually_exclusive_group(required=True)
-    opp.add_argument("--stockfish")
+    opp = p.add_mutually_exclusive_group()
+    opp.add_argument("--stockfish", help="path of Stockfish (default: the reference engine)")
     opp.add_argument("--opponent-uci", help="another opti_chess_cli.exe as opponent (run with 'uci', no "
                                             "strength limit): direct A/B match between two builds")
     p.add_argument("--sf-elo", type=int, help="Stockfish UCI_Elo (default 1800; Stockfish only)")
@@ -159,7 +164,7 @@ def main():
     args = p.parse_args()
     if args.opponent_uci:
         if args.sf_elo is not None:
-            p.error("--sf-elo applies to --stockfish only")
+            p.error("--sf-elo applies to Stockfish only")
         # Name both sides after their binaries so the PGN tells the builds apart
         args.engine_label = os.path.splitext(os.path.basename(args.engine))[0]
         args.opp_label = os.path.splitext(os.path.basename(args.opponent_uci))[0]
@@ -168,7 +173,8 @@ def main():
         args.stockfish = [args.opponent_uci, "uci"]
     else:
         args.sf_elo = 1800 if args.sf_elo is None else args.sf_elo
-        args.engine_label, args.opp_label = "OptiChess", f"Stockfish{args.sf_elo}"
+        args.stockfish = reference_engine.resolve(args.stockfish)
+        args.engine_label, args.opp_label = "OptiChess", f"Stockfish {reference_engine.reference()[0]} ({args.sf_elo})"
     args.engine = [args.engine, "uci"]
     if args.nodes:
         args.tc = ""  # no clock: both OptiChess builds play --nodes, Stockfish plays --movetime

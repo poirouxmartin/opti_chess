@@ -13,6 +13,7 @@ struct StockfishImpl {
     HANDLE hStd_OUT_Rd = NULL;
     PROCESS_INFORMATION pi = {};
     bool available = false;
+    std::string name;
 
     ~StockfishImpl() {
         if (available) {
@@ -100,6 +101,8 @@ StockfishAdapter::StockfishAdapter(const std::string& exe_path)
     _impl->send_cmd("uci");
     std::string resp = _impl->read_until("uciok", 5000);
     if (resp.empty()) { _impl->available = false; }
+    const size_t id = resp.find("id name ");
+    if (id != std::string::npos) _impl->name = resp.substr(id + 8, resp.find_first_of("\r\n", id) - id - 8);
 }
 
 StockfishAdapter::~StockfishAdapter() = default;
@@ -107,6 +110,7 @@ StockfishAdapter::StockfishAdapter(StockfishAdapter&&) noexcept = default;
 StockfishAdapter& StockfishAdapter::operator=(StockfishAdapter&&) noexcept = default;
 
 bool StockfishAdapter::is_available() const { return _impl && _impl->available; }
+std::string StockfishAdapter::name() const { return _impl ? _impl->name : ""; }
 void StockfishAdapter::send(const std::string& cmd) { if (_impl) _impl->send_cmd(cmd); }
 std::string StockfishAdapter::read_until(const std::string& token, int timeout_ms) {
     return _impl ? _impl->read_until(token, timeout_ms) : "";
@@ -225,6 +229,7 @@ StockfishAdapter::~StockfishAdapter() = default;
 StockfishAdapter::StockfishAdapter(StockfishAdapter&&) noexcept = default;
 StockfishAdapter& StockfishAdapter::operator=(StockfishAdapter&&) noexcept = default;
 bool StockfishAdapter::is_available() const { return false; }
+std::string StockfishAdapter::name() const { return ""; }
 void StockfishAdapter::send(const std::string&) {}
 std::string StockfishAdapter::read_until(const std::string&, int) { return ""; }
 StockfishAdapter::AnalysisResult StockfishAdapter::analyze(const std::string&, int) { return {}; }

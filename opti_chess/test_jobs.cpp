@@ -144,7 +144,7 @@ static int review_job(const string& file, const int iterations, const string& st
 	StockfishAdapter engine;
 	if (stockfish != "-") engine = StockfishAdapter(stockfish);
 	const bool external = engine.is_available();
-	say(external ? "judge Stockfish" : "judge GrogrosZero");
+	say("judge " + (external ? engine.name() : "GrogrosZero"));
 	reset_search_state(pool_for(iterations));
 	for (size_t i = 0; i < game.fens.size(); i++) {
 		Board b;
