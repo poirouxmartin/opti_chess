@@ -236,7 +236,8 @@ TEST(Uci, ScoreCpAndMate) {
     Board w;
     w.from_fen("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4");
     EXPECT_EQ(uci_score(w, 48), "cp 48");
-    EXPECT_EQ(uci_score(w, 99600000), "mate 1");
+    EXPECT_EQ(uci_score(w, 99900000), "mate 1");
+    EXPECT_EQ(uci_score(w, 99600000), "mate 4");
 
     Board bl;
     bl.from_fen("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 4 4");
