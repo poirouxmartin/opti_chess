@@ -88,6 +88,9 @@ struct AnalysisLine {
 	bool best = false;  // the move "Play best" plays
 };
 
+// Evaluation of a move: the one of the child, its mate counted from the parent
+Evaluation shown_from_parent(const Node& parent, const Node& child);
+
 // The max_lines most explored root moves, best value first. `best` (the move to play) and
 // `best_eval` (the move whose value the header shows) are always among them.
 // Same preconditions as update_snapshot (tree locked or worker stopped)

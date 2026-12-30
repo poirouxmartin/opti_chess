@@ -170,28 +170,23 @@ namespace {
 // before the max_depth=500 cap. Applied under DAG only (see usage).
 constexpr uint8_t display_repetition_limit = 3;
 
-// #3: a mate score encodes its distance via _moves_count (board.cpp:1569),
-// but _moves_count is ABSENT from the Zobrist key. Without normalisation, the
-// same position reached by a path of different length reads back a wrong mate
-// distance from the TT ("ghosts"). Canonise on store (drop the _moves_count
-// anchor -> depends only on D = distance to mate, which is a property of the
-// position); on probe, rebuild it using the _moves_count of the current node.
-// Mate threshold = the is_eval_mate / #1 idiom (10*|e| > mate_value), robust:
-// robuste : |stored| ~ mate_value(1e8) - D*mate_ply + mc*mate_ply, mc/D petits.
 // Count of path-local repetition draws met by quiescence on this thread. A node
 // compares it at entry and before its TT stores: a change means a score below
 // depends on the path history (graph history interaction), so it is not stored.
 thread_local uint32_t g_q_path_draws = 0;
 
-inline int tt_normalize_mate(int eval, int moves_count) {
-	if (10 * abs(eval) > mate_value)
-		return eval + (eval > 0 ? 1 : -1) * moves_count * mate_ply;
-	return eval;
+// Mate values are distances from their own position (value_from_child, board.h), hence stored as they
+// are in the table. The same step for the scores of the quiescence (point of view of the side to move):
+// a child's score seen from its parent, and a bound of the parent handed to the child.
+inline int score_from_child(int score) {
+	return score > 0 ? value_from_child(score, true) : score;
 }
-inline int tt_denormalize_mate(int eval, int moves_count) {
-	if (10 * abs(eval) > mate_value)
-		return eval - (eval > 0 ? 1 : -1) * moves_count * mate_ply;
-	return eval;
+inline int bound_to_child(int bound) {
+	return 10LL * bound > mate_value && bound < mate_value ? bound + mate_ply : bound;
+}
+inline Evaluation evaluation_from_child(Evaluation e, bool white_moves) {
+	e._value = value_from_child(e._value, white_moves);
+	return e;
 }
 
 // #11 Plan A - scalar TT in the main search.
@@ -599,7 +594,7 @@ void Node::init_node() {
 			_deep_evaluation._value = 0;
 		}
 		else {
-			_deep_evaluation._value = (-mate_value + _board->_moves_count * mate_ply) * _board->get_color();
+			_deep_evaluation._value = -mate_value * _board->get_color();
 		}
 		_deep_evaluation._evaluated = true;
 		_deep_evaluation._uncertainty = 0;
@@ -719,6 +714,8 @@ int refresh_graph_values(Node* root, const PositionHistory& game_history) {
 	thread_local GraphGameScratch s;
 	thread_local vector<int> value;
 	nodes.clear(); g.clear();
+	g.mate_from = mate_value / 10;
+	g.mate_step = mate_ply;
 
 	// Nodes are numbered on first discovery, the number is kept in the node (_graph_epoch says
 	// for which refresh). One pass over the child maps: nodes[i] is graph node i.
@@ -1321,7 +1318,7 @@ void Node::explore_new_move(BoardBuffer* board_buffer, Evaluator* eval, double a
 		if (tt_entry != nullptr
 			&& tt_entry->_flag == TT_EXACT
 			&& tt_entry->_depth >= QDEPTH_BAND + MIN_REUSE_LOG2) {
-			const int tt_eval = tt_denormalize_mate(tt_entry->_eval, child->_board->_moves_count); // #3
+			const int tt_eval = tt_entry->_eval;
 			init_tt_leaf_child(child, child->_board, eval, network, tt_eval * child->_board->get_color());
 			child->_deep_evaluation._tt_uncertainty = tt_entry->_uncertainty;
 		}
@@ -1783,8 +1780,10 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 		solver_update();
 
 	// B-15: a side in check has no stand pat. Its value is its best evasion,
-	// never a floor from its own earlier (static or shallower) value.
-	if (_board->_player_in_check)
+	// never a floor from its own earlier (static or shallower) value. Only once every evasion
+	// has a child: a node valued from the table has none, and one losing evasion out of four
+	// made it a mate (docs/MATE-DISTANCE-3012.md).
+	if (_board->_player_in_check && children_count() == (size_t)_board->_got_moves)
 		consider_standpat = false;
 
 	// Evaluation of a child replacing its stored one, nullptr when there is none
@@ -1812,7 +1811,7 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 			}
 		}
 		const Evaluation& standpat = (g_standpat_mode == 1 && _static_evaluation._evaluated) ? _static_evaluation : _deep_evaluation;
-		if (consider_standpat && standpat._value * color >= best_value)
+		if (consider_standpat && (best.is_null_move() || standpat._value * color >= value_from_child((int)best_value * color, _board->_player) * color))
 			return Move();
 		return best;
 	};
@@ -1825,7 +1824,7 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 		NodeLock lk(this);
 		Node* const c = _children.find(m)->second._node;
 		const Evaluation* e = substitute(m, c, local);
-		return e != nullptr ? *e : c->_deep_evaluation;
+		return evaluation_from_child(e != nullptr ? *e : c->_deep_evaluation, _board->_player);
 	};
 
 	const Move local_move = best_child(true);
@@ -1852,7 +1851,7 @@ Move Node::backup_value(double alpha, double beta, bool consider_standpat, const
 	// side-to-move like the quiescence stores, otherwise the sign is flipped for Black.
 	if (g_tt_main_search && !stored_move.is_null_move() && !_is_terminal && !_q_path_tainted && _deep_evaluation._evaluated) {
 		transposition_table.store(_board->_zobrist_key,
-			tt_normalize_mate(_deep_evaluation._value * _board->get_color(), _board->_moves_count), // #3
+			_deep_evaluation._value * _board->get_color(),
 			tt_writeback_depth(_nodes), TT_EXACT, _deep_evaluation.uncertainty_byte());
 	}
 	return local_move;
@@ -2530,7 +2529,7 @@ string Node::get_exploration_variants(const double alpha, const double beta, boo
 				child_variants += '\n';
 
 				// Ligne 2 : Eval
-				const Evaluation shown = child->_deep_evaluation.shown();
+				const Evaluation shown = evaluation_from_child(child->_deep_evaluation.shown(), _board->_player);
 				const int confidence = 100 - static_cast<int>(100.0 * shown._uncertainty);
 				snprintf(buf, sizeof(buf), "Eval: %s (%d%%) | %s | Score: %s\n",
 					_board->evaluation_to_string(shown._value).c_str(),
@@ -2801,7 +2800,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 	// TT Probe
 	const ZobristEntry* tt_entry = transposition_table.probe(_board->_zobrist_key);
 	if (tt_entry != nullptr && tt_entry->_depth >= depth) {
-		const int tt_eval = tt_denormalize_mate(tt_entry->_eval, _board->_moves_count); // #3: de-canonise the mate distance against the current node's _moves_count
+		const int tt_eval = tt_entry->_eval;
 		bool tt_cutoff = false;
 
 		// A bound that cuts is kept as it was found, never replaced by the bound of the window: a
@@ -2856,7 +2855,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 
 	// Emergency cutoff: depth - 4
 	if (depth <= -4) {
-		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_STANDPAT, _deep_evaluation.uncertainty_byte()); // #4 static lower bound; #3 canonised mate
+		transposition_table.store(_board->_zobrist_key, stand_pat, depth, TT_STANDPAT, _deep_evaluation.uncertainty_byte()); // #4 static lower bound
 		_time_spent += clock() - begin_monte_time;
 		QCOUNT(emergency);
 		//cout << "emergency cutoff: " << _board->to_fen() << ", in_check: " << in_check << endl;
@@ -2865,7 +2864,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 
 	// Depth exhausted, return the stand pat
 	if (depth <= 0 && !in_check) {
-		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_STANDPAT, _deep_evaluation.uncertainty_byte()); // #4 static lower bound; #3 canonised mate
+		transposition_table.store(_board->_zobrist_key, stand_pat, depth, TT_STANDPAT, _deep_evaluation.uncertainty_byte()); // #4 static lower bound
 		_time_spent += clock() - begin_monte_time;
 		QCOUNT(depth_out);
 		return stand_pat;
@@ -2891,7 +2890,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 
 	// No stand pat in check (B-15): the evasions decide the value
 	if (!in_check && stand_pat >= total_beta) {
-		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(stand_pat, _board->_moves_count), depth, TT_BETA, _deep_evaluation.uncertainty_byte()); // #5: store actual score, not beta
+		transposition_table.store(_board->_zobrist_key, stand_pat, depth, TT_BETA, _deep_evaluation.uncertainty_byte()); // #5: store actual score, not beta
 		_time_spent += clock() - begin_monte_time;
 		QCOUNT(beta1);
 		//cout << "beta cutoff1: " << stand_pat << " >= " << beta << " + " << beta_margin << endl;
@@ -2915,6 +2914,10 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 	// Best score found: the value returned when nothing reaches alpha (fail-soft)
 	int best_score = in_check ? -INT32_MAX : stand_pat;
 	Move best_scored_move;
+
+	// Buffers full, moves left: nothing is proved. In check alpha may still be the bound of the caller
+	// (no limit, or a mate found elsewhere): returned as it is, the parent read and stored it as a mate.
+	const auto unfinished = [&] { return max(alpha, stand_pat); };
 
 	sort_pending_moves();
 
@@ -3080,7 +3083,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 						auto it = _children.find(move);
 						if (it != _children.end() && it->second._node == nullptr) _children.erase(it);
 					}
-					return alpha;
+					return unfinished();
 				}
 
 				new_board->copy_data(*_board, false, false);
@@ -3114,7 +3117,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 					auto it = _children.find(move);
 					if (it != _children.end() && it->second._node == nullptr) _children.erase(it);
 				}
-				return alpha;
+				return unfinished();
 			}
 
 				child->_board = new_board;
@@ -3167,7 +3170,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 			int score;
 			{
 				PathScope _ps(branch_history, *child->_board);
-				score = - child->quiescence(board_buffer, eval, new_depth - 1, search_alpha, search_beta, -beta, -alpha, network, false, beta_margin, &branch_history);
+				score = score_from_child(-child->quiescence(board_buffer, eval, new_depth - 1, search_alpha, search_beta, -bound_to_child(beta), -bound_to_child(alpha), network, false, beta_margin, &branch_history));
 			}
 			// Aborted below: score is a partial bound. Never cut, store or propagate it.
 			if (g_search_abort) {
@@ -3203,9 +3206,9 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 		if (score >= beta) {
 			// Fail-high: propagate the cutting child's searched evaluation BEFORE
 			// returning, so the parent never reads a stale static value here.
-			_deep_evaluation = child->_deep_evaluation;
+			_deep_evaluation = evaluation_from_child(child->_deep_evaluation, _board->_player);
 			if (g_q_path_draws == q_path_draws_at_entry)
-				transposition_table.store(_board->_zobrist_key, tt_normalize_mate(score, _board->_moves_count), depth, TT_BETA, _deep_evaluation.uncertainty_byte()); // #5: store actual score, not beta
+				transposition_table.store(_board->_zobrist_key, score, depth, TT_BETA, _deep_evaluation.uncertainty_byte()); // #5: store actual score, not beta
 			_time_spent += clock() - begin_monte_time;
 			QCOUNT(beta2);
 			return score;
@@ -3252,7 +3255,8 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 			}
 
 			bool all_moves_explored = children_count() == _board->_got_moves;
-			if (!all_moves_explored && _deep_evaluation._value * side_sign >= best_value) {
+			if (!all_moves_explored && !best_move.is_null_move()
+				&& _deep_evaluation._value * side_sign >= value_from_child((int)best_value * side_sign, _board->_player) * side_sign) {
 				best_move = Move(); // stand pat wins on value
 			}
 		}
@@ -3266,10 +3270,10 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 				NodeLock lk(this);
 				auto it = _children.find(best_move);
 				if (it != _children.end() && it->second._node != nullptr)
-					_deep_evaluation = it->second._node->_deep_evaluation;
+					_deep_evaluation = evaluation_from_child(it->second._node->_deep_evaluation, _board->_player);
 			}
 			else {
-				_deep_evaluation = _children[best_move]._node->_deep_evaluation;
+				_deep_evaluation = evaluation_from_child(_children[best_move]._node->_deep_evaluation, _board->_player);
 			}
 		}
 	}
@@ -3292,7 +3296,7 @@ int Node::quiescence(BoardBuffer* board_buffer, Evaluator* eval, int depth, doub
 	// A value that depends on a path-local repetition draw below is not a value of
 	// the position: storing it would hand the draw to every transposition.
 	if (g_q_path_draws == q_path_draws_at_entry)
-		transposition_table.store(_board->_zobrist_key, tt_normalize_mate(result, _board->_moves_count), depth, tt_flag, _deep_evaluation.uncertainty_byte()); // #3 canonised mate
+		transposition_table.store(_board->_zobrist_key, result, depth, tt_flag, _deep_evaluation.uncertainty_byte());
 
 	// Computation time
 	_time_spent += clock() - begin_monte_time;
@@ -3628,6 +3632,7 @@ Move Node::pick_random_child(const double alpha, const double beta, const double
 			//score *= multiplier;
 
 			if (best_eval._evaluated) {
+				best_eval = evaluation_from_child(best_eval, child->_board->_player);
 				if (best_eval._value * color > max_eval) {
 					max_eval = best_eval._value * color;
 				}

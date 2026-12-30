@@ -45,6 +45,12 @@
 - **Tests**: `GraphGame.*` (6 unit tests on hand-built graphs: acyclic minimax, ghost cycle resolved, infinite play is a draw, negative ghost, stand-pat floor, terminal ignores edges); `Endgame.Fine70ExactDagSolvesLadder` (S4, S5, S6, S7 with the flag, budgets 20000/20000/20000/40000).
 - **Result**: S7 solved from 9 500 iterations (Kb1, value 1247 at 100 000), against unsolved for plain search. Limits: mate distance not re-encoded; values can drift between refreshes.
 
+### #18 — Mates announced too early, or not mates at all
+- **Status**: ✅ fixed on `dev/poiroux/minimax-choice-2912`. Not merged. Details: `docs/MATE-DISTANCE-3012.md`.
+- **Symptom**: `8/8/7k/5K2/8/6P1/8/8 w - - 6 4` (mate in 20): +M9, then +M1 on moves that mate nothing, the king going round.
+- **Causes**: (1) a mate held the number of the mating move, meaningless for the other paths of a shared node; (2) a node in check took the value of its first evasions before the others had a child; (3) arenas full, quiescence returned its starting bound (minus infinity) for a position in check.
+- **Tests**: `GuiAnalysis.AMateShownIsReallyForced`, `GuiAnalysis.TheMateShownIsPlayedInTime`, `GraphGame.AMateGetsFurtherAtEachMoveBack`.
+
 ### #17 — Moves played one by one leave links to a recycled node
 - **Status**: ✅ fixed on `dev/poiroux/fine70-bugs-2612` (`f4c5bac`), reproduced on main `858f03c`. Not merged.
 - **Files**: `gui.cpp` (`GUI::play_move_keep`, `DeferredFree::drain`), `exploration.h`.

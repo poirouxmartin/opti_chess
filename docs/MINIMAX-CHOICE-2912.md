@@ -22,11 +22,11 @@ belongs to another line. The hash order of the children decided which of the tie
 
 Position 1, before the fix, 92,000 iterations, arena of 150,000 boards: Qe3 shown at 0.950, f5 at 0.879 for +16.17, Qe7
 and f6 at 0.819 for about +15. The line of Qe7 ended on a tied quiescence node with an uncertainty of 0.38, against 0.013
-for the position searched alone. White is winning after every move (Stockfish 17, depth 20: -7.7 for Black at best).
+for the position searched alone. White is winning after every move (Stockfish 19, depth 20: -9.4 for Black at best).
 
 Position 2, as found in that tree: 1 visit, no child, value read from the table: +17.79, static +14.59, score 0.845,
-uncertainty 0.318. Qe7+ searched alone by quiescence is worth -0.58, with an uncertainty of 0.317. Stockfish: Re1 +11.3,
-Qxg6 +10.2, Bf4 +9.4.
+uncertainty 0.318. Qe7+ searched alone by quiescence is worth -0.58, with an uncertainty of 0.317. Stockfish 19, depth 20:
+Qxg6 +16.3, Re1 +16.2, Nd4 +15.6, Qe7+ +3.7.
 
 ## Fix
 
@@ -82,13 +82,14 @@ No difference is significant (threshold 3.84). The 50 % rule protects from a mov
 chi2 600); that variant also turns the exact refresh off, so the figure is an order of magnitude.
 
 **Variation shown**: the most visited move, ties by value. Not changed here. 240 balanced positions, 5,000 iterations,
-plies 2 to 8 of the variation, each move judged by Stockfish 17 at depth 12:
+plies 2 to 8 of the variation, each move judged by Stockfish 19 at depth 12 (measured again on 2026-12-30, with other
+positions: the first measure used Stockfish 17, same order of the three rules):
 
 | Rule | Mean loss (cp) | Moves losing 300 or more | Value of the move differs from the value shown |
 |---|---|---|---|
-| Most visited (current) | 51.6 | 3.1 % | 51.0 % |
-| Best value | 61.6 | 5.0 % | 11.0 % |
-| Best value among 50 % of the visits | 50.5 | 3.0 % | 34.8 % |
+| Most visited (current) | 48.4 | 2.6 % | 21.0 % |
+| Best value | 59.5 | 4.7 % | 7.5 % |
+| Best value among 50 % of the visits | 50.3 | 3.1 % | 14.6 % |
 
 The pure best value shows more blunders. The rule of the move played is as good as the current one and agrees more often
 with the value shown.

@@ -1,6 +1,7 @@
 // Analysis and play in the GUI, without a window: the worker's own batches (GUI::search_batch) and
 // GUI::play_move_keep, on Fine #70. Verdicts of the positions: Stockfish 17 (fine70_verdicts.h).
 #include <gtest/gtest.h>
+#include <map>
 #include <random>
 #include <set>
 #include <thread>
@@ -325,5 +326,118 @@ TEST(GuiAnalysis, ARefutedCaptureIsNotTheMoveShown) {
 				}
 		}
 		EXPECT_GT(found, 0);
+	});
+}
+
+// A mate shown is a promise: "the winner mates in N moves from here". Checked by brute force.
+static bool forced_mate(const Board& position, const bool white_mates, const int n) {
+	// Per position and winner: fewest moves known to be enough, most moves known not to be
+	static std::map<pair<uint64_t, bool>, pair<int, int>> known;
+	const auto [entry, fresh] = known.try_emplace({ position._zobrist_key, white_mates }, INT_MAX, -1);
+	if (n >= entry->second.first) return true;
+	if (n <= entry->second.second) return false;
+	const auto learn = [&](const bool mates) {
+		if (mates) entry->second.first = min(entry->second.first, n);
+		else entry->second.second = max(entry->second.second, n);
+		return mates;
+	};
+	Board b = position;
+	b.get_moves();
+	b.is_game_over(3);
+	if (b._game_over_value != unterminated) return learn(b._game_over_value == (white_mates ? white_win : black_win));
+	const bool attacks = b._player == white_mates;
+	if (attacks && n == 0) return learn(false);
+	for (int i = 0; i < b._got_moves; i++) {
+		Board next = b;
+		next.make_move(b._moves[i], false, true);
+		if (forced_mate(next, white_mates, n - attacks) == attacks) return learn(attacks);
+	}
+	return learn(!attacks);
+}
+
+// Every node of the graph showing a mate must keep the promise: the side that mates has a move to a shorter
+// mate, the other side has no move to anything but a mate as short. Short mates without that support (read
+// from the table by the quiescence) are played out. True everywhere = every mate shown really ends in mate.
+struct MateAudit { int shown = 0, broken = 0, longest = 0; };
+static void audit_mates(Node* root, MateAudit& audit) {
+	std::set<Node*> seen;
+	vector<Node*> stack = { root };
+	while (!stack.empty()) {
+		Node* const n = stack.back();
+		stack.pop_back();
+		if (!seen.insert(n).second) continue;
+		for (auto const& [m, link] : n->_children) if (link._node != nullptr) stack.push_back(link._node);
+		const int value = n->_deep_evaluation._value;
+		if (n->_is_terminal || 10LL * abs(value) <= mate_value) continue;
+		const bool white_mates = value > 0, attacks = n->_board->_player == white_mates;
+		const int moves = abs(n->_board->is_eval_mate(value));
+		int good = 0;
+		for (auto const& [m, link] : n->_children) {
+			if (link._node == nullptr) continue;
+			const int v = link._node->_deep_evaluation._value;
+			if (10LL * abs(v) <= mate_value || (v > 0) != white_mates) continue;
+			good += (link._node->_is_terminal ? 0 : abs(link._node->_board->is_eval_mate(v))) <= moves - attacks;
+		}
+		audit.shown++;
+		audit.longest = max(audit.longest, moves);
+		if (attacks ? good > 0 : good == n->_board->_got_moves) continue;
+		if (moves <= 7 && forced_mate(*n->_board, white_mates, moves)) continue;
+		if (audit.broken++ < 5) cout << "  mate in " << moves << " not backed: " << n->_board->to_fen() << endl;
+	}
+}
+
+// 8/8/7k/5K2/8/6P1/8/8 w (mate in 20): +M9 after a long analysis, then +M1 on moves that mated nothing, the king
+// going round for ever. A mate was stored as the number of the move that mates; the graph shares a position between
+// paths of different lengths, so that number meant nothing for the other paths.
+TEST(GuiAnalysis, AMateShownIsReallyForced) {
+	MateAudit all;
+	for (const auto& [fen, iterations] : std::initializer_list<pair<const char*, int>>{
+		{ "8/8/8/3k4/8/8/8/KQ6 w - - 0 1", 20000 },
+		{ "8/8/8/3k4/8/8/8/KR6 w - - 0 1", 40000 },
+		{ "1k6/8/1K1P4/8/8/8/8/8 w - - 3 16", 20000 },
+		{ "8/8/8/8/1p2k3/8/3r4/1K6 w - - 0 40", 20000 },
+		{ "8/8/4k3/8/8/3QK3/8/6r1 w - - 0 1", 30000 },
+		{ "8/8/3k4/8/8/3K4/3RR3/8 w - - 0 1", 20000 },
+		{ "6k1/5ppp/8/8/8/8/1r3PPP/R5K1 w - - 0 1", 2000 },
+		{ "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", 2000 } })
+		with_gui(fen, 60000, [&](GUI& gui) {
+			MateAudit audit;
+			analyse(gui, iterations, [&](const int done) { if (done % 5000 == 0 || done == iterations) audit_mates(gui._root_exploration_node, audit); });
+			cout << "  " << fen << ": " << audit.shown << " mates shown, longest " << audit.longest << ", broken " << audit.broken << ", arenas full " << (monte_board_buffer.is_full() || monte_node_buffer.is_full()) << endl;
+			all.shown += audit.shown;
+			all.broken += audit.broken;
+		});
+	EXPECT_GT(all.shown, 1000);
+	EXPECT_EQ(all.broken, 0);
+}
+
+// The same promise, kept over the board as in the report: the analysis shows a mate in N, the best moves shown are
+// played in the same tree for both sides, and the mate is there within N moves.
+TEST(GuiAnalysis, TheMateShownIsPlayedInTime) {
+	with_gui("8/8/2k5/4K3/8/1Q6/8/8 w - - 13 22", 150000, [](GUI& gui) {
+		analyse(gui, 60000, [](int) {});
+		const auto best_line = [&] { return analysis_lines(*gui._root_exploration_node, Move(), Move(), 50).front(); };
+		const int announced = best_line().mate;
+		ASSERT_GT(announced, 0) << "no mate found";
+		// The text of the variations counts from the same position as the arrows and the header
+		const string text = gui._root_exploration_node->get_exploration_variants(0.005, 5.0);
+		int shortest = INT_MAX;
+		for (size_t at = 0; (at = text.find("Eval: +M", at)) != string::npos; at++) shortest = min(shortest, atoi(text.c_str() + at + 8));
+		EXPECT_EQ(shortest, announced);
+		int moves = 0;
+		while (gui._board->_got_moves > 0 && moves <= announced) {
+			if (gui._root_exploration_node->_children.empty()) analyse(gui, 500, [](int) {});
+			Move best;
+			int value = INT_MIN;
+			for (auto const& [m, link] : gui._root_exploration_node->_children) {
+				const int v = link._node == nullptr ? INT_MIN : link._node->_deep_evaluation._value * gui._board->get_color();
+				if (v > value) { value = v; best = m; }
+			}
+			moves += gui._board->_player;
+			cout << "  " << move_to_uci(*gui._board, best) << " +M" << best_line().mate << endl;
+			ASSERT_TRUE(gui.play_move_keep(best));
+		}
+		EXPECT_EQ(gui._board->is_game_over(3), white_win) << gui._board->to_fen();
+		EXPECT_LE(moves, announced);
 	});
 }

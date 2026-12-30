@@ -8487,6 +8487,30 @@ TEST(GraphGame, GhostCycleResolved) {
     EXPECT_EQ(v[1], 10);
 }
 
+// Max may go back to the start (1 -> 2 -> 0) or mate: every move of the winner is one more, the longest way
+// round is not worth the shortest. Without a step all these nodes had the value of the mate itself.
+TEST(GraphGame, AMateGetsFurtherAtEachMoveBack) {
+    GraphGame g; GraphGameScratch s; std::vector<int> v;
+    for (const int side : { 1, -1 }) {
+        g.clear();
+        g.mate_from = mate_value / 10;
+        g.mate_step = mate_ply;
+        g.add_node(side > 0, false, false, 0); g.add_child(1);                    // 0 winner
+        g.add_node(side < 0, false, false, 0); g.add_child(2); g.add_child(4);    // 1 loser
+        g.add_node(side > 0, false, false, 0); g.add_child(1); g.add_child(3);    // 2 winner: round again, or mate
+        g.add_node(side < 0, true, false, side * mate_value);                     // 3 mated
+        g.add_node(side > 0, false, false, 0); g.add_child(5); g.add_child(6);    // 4 winner
+        g.add_node(side < 0, false, false, 0); g.add_child(2);                    // 5 loser: mate next move
+        g.add_node(side < 0, true, false, side * 500);                            // 6 leaf: only a good value
+        solve_graph_game(g, v, s);
+        EXPECT_EQ(v[2], side * (mate_value - 1 * mate_ply));
+        EXPECT_EQ(v[5], side * (mate_value - 1 * mate_ply));
+        EXPECT_EQ(v[4], side * (mate_value - 2 * mate_ply));
+        EXPECT_EQ(v[1], side * (mate_value - 2 * mate_ply));
+        EXPECT_EQ(v[0], side * (mate_value - 3 * mate_ply));
+    }
+}
+
 TEST(GraphGame, InfinitePlayIsDraw) {
     GraphGame g; GraphGameScratch s; std::vector<int> v;
     g.add_node(true, false, false, 0);  g.add_child(1); g.add_child(2);   // 0 X, max

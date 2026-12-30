@@ -52,9 +52,9 @@ The code mixes **two conventions** for evaluation values. This is the **single m
 - `_value < 0` ⇒ Black is better
 
 Every field of `Evaluation` (static and deep) uses this form.
-Mate scores originate at `board.cpp:1569`:
+Mate scores originate in `Board::evaluate` and `Node::init_node`:
 ```cpp
-eval->_value = (-mate_value + _moves_count * mate_ply) * get_color();
+eval->_value = -mate_value * get_color();
 ```
 The `* get_color()` brings the value back to the white-positive convention (the mated side is the side to move at the terminal position).
 
@@ -87,28 +87,15 @@ constexpr int mate_value = 1e8;   // 100_000_000
 constexpr int mate_ply  = 1e5;    // 100_000
 ```
 
-### 3.2 Mate encoding (`board.cpp:1569`)
-```cpp
-eval->_value = (-mate_value + _moves_count * mate_ply) * get_color();
-```
+### 3.2 Mate encoding (`value_from_child`, `board.h`)
+`mate_value - N * mate_ply`: the winner mates in N moves **from this position**. Mated: `-mate_value` for the side to move.
 
-- `_moves_count` is the **absolute move number of the game** (the FEN field, incremented after Black's move, `board.cpp:1295`).
-- The further into the game, the smaller `|_value|` (the mate is "less urgent").
-- **The mate distance is encoded by `_moves_count`, not by the search depth from the root.**
+- The value of a child, seen from its parent, loses one `mate_ply` when the parent plays for the mate. **Every** copy of a child's value to its parent, and every comparison between the two, goes through `value_from_child` (`score_from_child` and `bound_to_child` in quiescence, `mate_step` in `solve_graph_game`). Siblings compare without it.
+- The value does not depend on the move number: a shared node and a table entry have one value for all the paths.
+- Until 2026-12-30 the value held the number of the mating move in the game, which means nothing for another path (`docs/MATE-DISTANCE-3012.md`).
 
-### 3.3 Detecting a mate inside an evaluation (`board.cpp:3305-3306`)
-```cpp
-if (10 * abs_eval > mate_value) { // this is a mate score
-    int mate_moves = static_cast<int>(mate_value - abs_eval - _moves_count * mate_ply)
-                     * (e > 0 ? 1 : -1) / mate_ply + (_player && e > 0);
-}
-```
-
-### 3.4 ⚠️ Consequence: `_moves_count` is NOT part of the Zobrist key
-
-`zobrist.h:13-16`: the Zobrist key hashes pieces + side to move + castling rights + en passant. Not `_moves_count`.
-
-So two search paths reaching the same physical position with different `_moves_count` values (the typical transposition) would share a Zobrist key but carry different mate scores. See section 7 (TT).
+### 3.3 Detecting a mate inside an evaluation (`Board::is_eval_mate`)
+`10 * |value| > mate_value`; the number of moves is `(mate_value - |value|) / mate_ply`. The value must be the one of the position itself: a move is shown with `shown_from_parent`.
 
 ---
 
@@ -280,7 +267,7 @@ Store sites inside `quiescence`:
 On a TT cutoff, only `_value` is updated — **not** `_avg_score`, `_wdl` or `_uncertainty`. A parent inheriting through `_deep_evaluation = _children[best]._node->_deep_evaluation` receives an **inconsistent** evaluation (a mate value alongside the `_avg_score` of an ordinary position). `get_node_score` combines those fields, so the ranking can come out wrong.
 
 #### b) Mate scores and `_moves_count`
-`_moves_count` is not part of the Zobrist key. Two paths of different lengths to the same physical position share a key but carry different mate evaluations. The standard fix is to normalise on store (a mate score relative to the current ply) and de-normalise on probe.
+Solved: a mate value is a distance from its position (section 3.2), stored as it is.
 
 #### c) "Exact" cutoffs that are not exact
 The emergency cutoff and the stand-pat return are stored as `TT_EXACT` when they are only stand-pat approximations. They should be `TT_ALPHA`, or carry a dedicated new flag.
@@ -348,7 +335,7 @@ The refresh also recomputes `_wdl` and `_avg_score` from the new value (mate val
 
 **Clock in the key.** `dag_key()` mixes the halfmove clock into the key when `_half_moves_count >= 70` (`DAG_CLOCK_SPLIT`), so positions near the 50-move rule are not shared across clocks. Below 70, a shared node keeps the clock of the path that created it. Residual: a quiet subtree deeper than about 30 plies could see the wrong 50-move draw.
 
-**Limits.** Mate distance is not re-encoded: values move up unchanged, as in the normal backup. Between two refreshes a node stores the best *stored* value of its children, never a value of the current line (2026-12-29, `docs/FINE70-CLOCK-2912.md`). The `OPTI_SEARCH_MINIMAX` checker skips back edges and is not exact on a cyclic graph (Fine #70 a1b1: 126, exact about 1200). Tests: `GraphGame.*`. Results: `docs/BENCHMARKS.md`, section "Exact DAG values".
+**Limits.** A mate loses `mate_step` at each move of the winner, nodes joining by increasing distance; other values move up unchanged. Between two refreshes a node stores the best *stored* value of its children, never a value of the current line (2026-12-29, `docs/FINE70-CLOCK-2912.md`). The `OPTI_SEARCH_MINIMAX` checker skips back edges and is not exact on a cyclic graph (Fine #70 a1b1: 126, exact about 1200). Tests: `GraphGame.*`. Results: `docs/BENCHMARKS.md`, section "Exact DAG values".
 
 ---
 
@@ -387,7 +374,7 @@ The **alpha/beta hyper-parameters** here are the GrogrosZero ones (the relative 
 ## 11. Recurring pitfalls — checklist before touching the code
 
 1. **Sign convention**: white-positive or side-to-move? For every variable.
-2. **Mate scores**: is `_moves_count` consistent between the store and the probe?
+2. **Mate scores**: does the value go through `value_from_child` between a child and its parent?
 3. **Consistent evaluation**: if `_value` is modified, are the other fields (`_avg_score`, `_wdl`) modified too?
 4. **Path-local state**: repetition state must NEVER be stored in `Node` or `Board`.
 5. **TT vs node sharing**: the TT stores **evaluations**, not nodes.
@@ -407,11 +394,7 @@ The **alpha/beta hyper-parameters** here are the GrogrosZero ones (the relative 
 Either store the whole `Evaluation` in `ZobristEntry`, or **do not overwrite** `_deep_evaluation` on a cutoff (just use the return value). Storing the complete `Evaluation` is preferable if memory allows; otherwise leave `_deep_evaluation` alone. *(Addressed — see `BUGFIXES.md` #1 and #14.)*
 
 ### Priority 2 — Ply-relative mate scores in the TT
-On store:
-```cpp
-int adjusted = is_mate(eval) ? eval - sign(eval) * current_ply_offset : eval;
-```
-On probe: invert it. The `current_ply_offset` can be `_moves_count * mate_ply`, which is consistent with the existing encoding. *(Implemented — see `BUGFIXES.md` #3.)*
+*(Implemented in `BUGFIXES.md` #3, then replaced by distances everywhere, section 3.2.)*
 
 ### Priority 3 — A dedicated flag for a stored stand pat
 Add `TT_STANDPAT` (or flag the depth ≤ 0 cutoffs `TT_ALPHA`). Do not claim `TT_EXACT` for an approximation. *(Implemented — see `BUGFIXES.md` #4.)*
@@ -435,7 +418,7 @@ At the start of every new search from a different root, unless incremental reuse
 
 | Topic | File | Key symbols |
 |-------|------|-------------|
-| Mate scoring | `board.cpp:1569, 3305` | `mate_value`, `mate_ply`, `_moves_count` |
+| Mate scoring | `board.cpp:1569, 3305` | `mate_value`, `mate_ply`, `value_from_child` |
 | Negamax loop | `exploration.cpp:636-1002` | `Node::quiescence` |
 | GrogrosZero | `exploration.cpp:139-209` | `Node::grogros_zero` |
 | Move selection (PV) | `exploration.cpp:1330` | `Node::get_best_score_move` |

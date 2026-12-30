@@ -1567,7 +1567,7 @@ void GUI::update_snapshot(bool heavy) {
 		if (!s.best_eval_move.is_null_move()) {
 			const auto it = _root_exploration_node->_children.find(s.best_eval_move);
 			if (it != _root_exploration_node->_children.end() && it->second._node)
-				s.best_evaluation = it->second._node->_deep_evaluation.shown();
+				s.best_evaluation = shown_from_parent(*_root_exploration_node, *it->second._node);
 		}
 		s.iterations = _root_exploration_node->_iterations;
 		s.nodes = _root_exploration_node->_nodes;
@@ -1605,7 +1605,7 @@ void GUI::update_snapshot(bool heavy) {
 		if (!s.best_move.is_null_move()) {
 			const auto itb = _root_exploration_node->_children.find(s.best_move);
 			if (itb != _root_exploration_node->_children.end() && itb->second._node)
-				s.best_move_evaluation = itb->second._node->_deep_evaluation.shown();
+				s.best_move_evaluation = shown_from_parent(*_root_exploration_node, *itb->second._node);
 		}
 		s.arrows.clear();
 		for (auto const& [move, child_link] : _root_exploration_node->_children) {
@@ -1617,7 +1617,7 @@ void GUI::update_snapshot(bool heavy) {
 				(int)child->_iterations,
 				move == s.best_move,
 				move == s.best_eval_move,
-				child->_deep_evaluation._value,
+				shown_from_parent(*_root_exploration_node, *child)._value,
 				child->_deep_evaluation.shown()._avg_score,
 				_root_exploration_node->mates_now(child_link)
 			});

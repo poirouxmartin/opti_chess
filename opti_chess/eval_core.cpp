@@ -280,7 +280,7 @@ void Board::evaluate(Evaluation* eval, Evaluator* evaluator, bool display, Netwo
 
 		// Mat
 		if (_game_over_value != unterminated) {
-			eval->_value = (-mate_value + _moves_count * mate_ply) * get_color();
+			eval->_value = -mate_value * get_color();
 			eval->_evaluated = true;
 
 			if (display)

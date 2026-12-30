@@ -205,14 +205,13 @@ void Board::display_pgn() const
 	cout << "\n***** PGN *****\n" << main_GUI._pgn << "\n***** PGN *****" << endl;
 }
 
-// Tells from an evaluation whether it is a mate: 0 if not, otherwise the move count to mate, positive for White and negative for Black
+// Tells from an evaluation whether it is a mate: 0 if not, otherwise the move count to mate, positive for White and negative for Black (e: value of this position)
 int Board::is_eval_mate(const int e) const
 {
 	int abs_eval = abs(e);
 
 	if (10 * abs_eval > mate_value) {
-		int mate_moves = static_cast<int>(mate_value - abs_eval - _moves_count * mate_ply) * (e > 0 ? 1 : -1) / mate_ply + (_player && e > 0);
-		return mate_moves != 0 ? mate_moves : 1;
+		return max(1, (mate_value - abs_eval) / mate_ply) * (e > 0 ? 1 : -1);
 	}
 	else
 		return 0;

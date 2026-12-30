@@ -55,6 +55,12 @@ string eval_label(const int value, const int mate, const int decimals) {
 	return s.str();
 }
 
+Evaluation shown_from_parent(const Node& parent, const Node& child) {
+	Evaluation e = child._deep_evaluation.shown();
+	e._value = value_from_child(e._value, parent._board->_player);
+	return e;
+}
+
 vector<AnalysisLine> analysis_lines(const Node& root, const Move& best, const Move& best_eval, const size_t max_lines, const int plies) {
 	vector<AnalysisLine> lines;
 	if (root._board == nullptr) return lines;
@@ -79,7 +85,7 @@ vector<AnalysisLine> analysis_lines(const Node& root, const Move& best, const Mo
 	for (auto const& [move, link] : moves) {
 		AnalysisLine line;
 		line.label = short_label(root._board->move_label(move));
-		const Evaluation e = link->_node->_deep_evaluation.shown();
+		const Evaluation e = shown_from_parent(root, *link->_node);
 		line.value = e._value;
 		line.mate = root._board->is_eval_mate(e._value);
 		line.wdl = e._wdl;

@@ -10,7 +10,7 @@
 //  - Evaluation::_value is WHITE-positive. Quiescence, alpha-beta bounds and the TT are
 //    SIDE-TO-MOVE (negamax); convert with get_color() (+1 White, -1 Black) at the boundary
 //    (opti_chess/ALGORITHMS.md). Mates are encoded with mate_value and mate_ply (a mated side
-//    scores -mate_value + moves_count * mate_ply).
+//    scores -mate_value, each move of the mating side on the way back takes one mate_ply off).
 //  - Search Boards are not heap-allocated one by one: they come from the thread_local
 //    monte_board_buffer pool (buffer.h). RepetitionHistory is a key -> count map.
 // See also: movegen.cpp, board.cpp, board_fen.cpp, evaluation.h, zobrist.h, buffer.h, docs/ARCHITECTURE.md.
@@ -65,6 +65,16 @@ constexpr int mate_value = 100000000;
 
 // Value of a ply (doubled) in the mate search
 constexpr int mate_ply = 100000;
+
+// A mate value is a distance from ITS position: mate_value - N * mate_ply = "the winner mates in N moves from here".
+// A position reached by paths of different lengths has one value, whatever the move number (the graph shares nodes,
+// the table entries). The value of a child, seen from its parent, is one move further when the parent plays for the mate.
+// white_moves = side to move of the parent, values from White's point of view.
+inline int value_from_child(const int value, const bool white_moves) {
+	const long long size = value < 0 ? -(long long)value : value;
+	if (10 * size <= mate_value || size > mate_value || (value > 0) != white_moves) return value;
+	return value > 0 ? value - mate_ply : value + mate_ply;
+}
 
 // Possible moves for a knight
 constexpr int_fast8_t knight_directions[8][2] = { {1, 2}, {1, -2}, {-1, 2}, {-1, -2}, {2, 1}, {2, -1}, {-2, 1}, {-2, -1} };

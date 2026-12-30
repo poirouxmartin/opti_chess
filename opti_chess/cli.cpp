@@ -267,7 +267,7 @@ static int cmd_search(int argc, char** argv) {
         // GUI header rule (TreeSnapshot::display_evaluation): deep value of the best-score child
         const Move hm = root.get_best_score_move(0.005, 5.0);
         const auto hit = hm.is_null_move() ? root._children.end() : root._children.find(hm);
-        const int header = hit != root._children.end() && hit->second._node ? hit->second._node->_deep_evaluation._value : root._deep_evaluation._value;
+        const int header = hit != root._children.end() && hit->second._node ? value_from_child(hit->second._node->_deep_evaluation._value, b._player) : root._deep_evaluation._value;
         cout << "iters " << done
              << " ms " << (long long)((now_s() - t0) * 1000.0)
              << " boards " << (monte_board_buffer._length - (int)monte_board_buffer._free_indices.size())
@@ -325,7 +325,7 @@ static int cmd_search(int argc, char** argv) {
                 const int color = n->_board->get_color();
                 long long best = LLONG_MIN;
                 for (auto const& [cm, cl] : n->_children)
-                    if (cl._node != nullptr) best = max(best, (long long)cl._node->_deep_evaluation._value * color);
+                    if (cl._node != nullptr) best = max(best, (long long)value_from_child(cl._node->_deep_evaluation._value, n->_board->_player) * color);
                 if (best != LLONG_MIN) {
                     expanded++;
                     const long long own = (long long)n->_deep_evaluation._value * color;
@@ -390,7 +390,7 @@ static int cmd_search(int argc, char** argv) {
                 auto it = memo.find(cl._node);
                 if (it == memo.end()) continue; // cycle back-edge (non-layered DAG): skip
                 kids++;
-                best = max(best, it->second * color);
+                best = max(best, (long long)value_from_child((int)it->second, n->_board->_player) * color);
             }
             long long v;
             if (n->_is_terminal || kids == 0) {
@@ -465,12 +465,11 @@ static int cmd_search(int argc, char** argv) {
         };
         // Origin of a node's value: follow children holding the same value
         auto origin = [](Node* n, const char* tag) {
-            const int v = n->_deep_evaluation._value;
             string path;
             for (int d = 0; d < 200 && n != nullptr; d++) {
                 Node* next = nullptr;
                 for (auto const& [m, link] : n->_children)
-                    if (link._node != nullptr && link._node->_deep_evaluation._value == v) {
+                    if (link._node != nullptr && value_from_child(link._node->_deep_evaluation._value, n->_board->_player) == n->_deep_evaluation._value) {
                         next = link._node;
                         path += move_to_uci(*n->_board, m) + " ";
                         break;

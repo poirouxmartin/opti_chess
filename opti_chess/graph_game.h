@@ -22,6 +22,8 @@ struct GraphGame {
 	std::vector<int> payoff;
 	std::vector<int> first{ 0 }; // size n+1: children of node i are child[first[i]..first[i+1])
 	std::vector<int> child;
+	// Payoffs beyond mate_from (absolute value) are distances: each move of the winning side takes mate_step off
+	int mate_from = 2147483647, mate_step = 0;
 	int size() const { return (int)maximizer.size(); }
 	void clear() { maximizer.clear(); terminal.clear(); has_floor.clear(); payoff.clear(); first.assign(1, 0); child.clear(); }
 	// Opens the child range of the new node; returns its index
@@ -46,12 +48,15 @@ struct GraphGameScratch {
 	std::vector<int> deg, need, stack;    // valid out-degree, remaining options to hit, DFS stack
 	std::vector<uint8_t> joined;
 	std::vector<std::pair<int, int>> sources; // (payoff, node)
+	std::vector<std::pair<int, int>> delayed; // (value, node) joined one move later, best first
 };
 
 // Game value with draw on infinite play. Positive pass: Max forces payoff >= p > 0 (sources
 // by payoff descending); negative pass: Min forces payoff <= p < 0 (ascending). Unjoined
 // non-terminal nodes keep 0. It equals the first-repetition-draw minimax value at the root,
 // and unlike max/min backups on a cyclic graph it has no self-supporting (ghost) values.
+// A mate loses mate_step at each move of the winning side: nodes join by increasing distance, the
+// fastest mate first (Dijkstra), so following the best values always gets closer to the mate.
 inline void solve_graph_game(const GraphGame& g, std::vector<int>& value, GraphGameScratch& s) {
 	const int n = g.size();
 	value.assign(n, 0);
@@ -87,6 +92,7 @@ inline void solve_graph_game(const GraphGame& g, std::vector<int>& value, GraphG
 		s.joined.assign(n, 0);
 		s.need.resize(n);
 		s.sources.clear();
+		s.delayed.clear();
 		for (int i = 0; i < n; i++) {
 			if (!g.terminal[i]) {
 				// The side that must reach the bound needs one option, the other needs all
@@ -105,6 +111,10 @@ inline void solve_graph_game(const GraphGame& g, std::vector<int>& value, GraphG
 		auto hit = [&](int q, int p) {
 			if (s.joined[q] || --s.need[q] != 0) return;
 			s.joined[q] = 1;
+			if (positive ? g.maximizer[q] && p > g.mate_from : !g.maximizer[q] && p < -g.mate_from) {
+				s.delayed.push_back({ positive ? p - g.mate_step : p + g.mate_step, q });
+				return;
+			}
 			if (!g.terminal[q] && value[q] <= 0) value[q] = p; // never overwrite the positive pass
 			s.stack.push_back(q);
 		};
@@ -118,7 +128,21 @@ inline void solve_graph_game(const GraphGame& g, std::vector<int>& value, GraphG
 			}
 		};
 
+		// The delayed nodes down to `bound`, in the order they went in: already sorted, best first
+		size_t next_delayed = 0;
+		auto join_delayed = [&](const int bound) {
+			while (next_delayed < s.delayed.size()) {
+				const auto [p, q] = s.delayed[next_delayed];
+				if (positive ? p < bound : p > bound) return;
+				next_delayed++;
+				if (value[q] <= 0) value[q] = p; // never overwrite the positive pass
+				s.stack.push_back(q);
+				drain(p);
+			}
+		};
+
 		for (const auto& [p, src] : s.sources) {
+			join_delayed(p);
 			if (g.terminal[src]) {
 				if (s.joined[src]) continue;
 				s.joined[src] = 1;
@@ -130,5 +154,6 @@ inline void solve_graph_game(const GraphGame& g, std::vector<int>& value, GraphG
 			}
 			drain(p);
 		}
+		join_delayed(0);
 	}
 }
